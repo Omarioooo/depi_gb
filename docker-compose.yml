@@ -11,6 +11,8 @@ services:
       POSTGRES_DB: postgres
     ports:
       - "127.0.0.1:${POSTGRES_HOST_PORT}:5432"
+    networks:
+      - data-network
     volumes:
       - postgres-data:/var/lib/postgresql
     restart: unless-stopped
@@ -23,13 +25,16 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
       KC_DB: postgres
-      KC_DB_URL: "jdbc:postgresql://postgres:5432/${KEYCLOAK_DB_NAME}"
+      KC_DB_URL: "jdbc:postgresql://postgres:${POSTGRES_HOST_PORT}/${KEYCLOAK_DB_NAME}"
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_HOST_PORT}
       KC_HTTP_ENABLED: "true"
     ports:
       - "${KEYCLOAK_HOST_PORT}:8080"
-      - "${KEYCLOAK_MANAGEMENT_HOST_PORT}:9000"
+    networks:
+      - app-network
+      - data-network
     depends_on:
       postgres:
         condition: service_started
@@ -55,6 +60,9 @@ services:
       Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     ports:
       - "${AUTH_SERVICE_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
     depends_on:
       keycloak:
         condition: service_started
@@ -72,6 +80,9 @@ services:
       ConnectionStrings__Products: "Host=postgres;Port=5432;Database=${PRODUCT_DB_NAME};Username=${PRODUCT_DB_USER};Password=${PRODUCT_DB_PASSWORD};Maximum Pool Size=20"
     ports:
       - "${PRODUCT_SERVICE_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
     depends_on:
       postgres:
         condition: service_started
@@ -89,6 +100,9 @@ services:
       ConnectionStrings__Inventory: "Host=postgres;Port=5432;Database=${INVENTORY_DB_NAME};Username=${INVENTORY_DB_USER};Password=${INVENTORY_DB_PASSWORD};Maximum Pool Size=20"
     ports:
       - "${INVENTORY_SERVICE_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
     depends_on:
       postgres:
         condition: service_started
@@ -102,7 +116,16 @@ services:
     container_name: inventory-procurement-service
     ports:
       - "${PROCUREMENT_SERVICE_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
     restart: "no"
 
 volumes:
-  postgres-data:
+  postgres-data: {}
+    
+networks:
+  app-network:
+    driver: bridge
+  data-network:
+    driver: bridge
