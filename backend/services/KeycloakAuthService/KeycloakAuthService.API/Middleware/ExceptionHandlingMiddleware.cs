@@ -1,7 +1,5 @@
-using System.Text.Json;
 using KeycloakAuthService.Application.Common;
 using KeycloakAuthService.Application.Results;
-using Microsoft.AspNetCore.Mvc;
 
 namespace KeycloakAuthService.API.Middleware;
 
@@ -37,10 +35,11 @@ public sealed class ExceptionHandlingMiddleware
                 context.Request.Path,
                 exception.Message);
 
-            await WriteAsync(
+            await ApiResponseWriter.WriteAsync(
                 context,
                 exception.StatusCode,
-                ApiResponse<object>.Fail(exception.Message, statusCode: exception.StatusCode));
+                ApiResponse<object>.Fail(exception.Message, statusCode: exception.StatusCode),
+                context.RequestAborted);
         }
         catch (Exception exception)
             when (!context.RequestAborted.IsCancellationRequested)
@@ -51,30 +50,11 @@ public sealed class ExceptionHandlingMiddleware
                 context.Request.Method,
                 context.Request.Path);
 
-            await WriteAsync(
+            await ApiResponseWriter.WriteAsync(
                 context,
                 StatusCodes.Status500InternalServerError,
-                ApiResponse<object>.InternalServerError());
+                ApiResponse<object>.InternalServerError(),
+                context.RequestAborted);
         }
-    }
-
-    private static async Task WriteAsync(
-        HttpContext context,
-        int statusCode,
-        ApiResponse<object> response)
-    {
-        if (context.Response.HasStarted)
-        {
-            return;
-        }
-
-        context.Response.Clear();
-        context.Response.StatusCode = statusCode;
-        context.Response.ContentType = "application/json";
-
-        await context.Response.WriteAsJsonAsync(
-            response,
-            JsonSerializerOptions.Web,
-            context.RequestAborted);
     }
 }

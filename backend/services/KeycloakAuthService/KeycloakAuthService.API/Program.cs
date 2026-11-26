@@ -5,6 +5,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services
     .AddApiServices()
+    .AddAuthDatabase()
+    .AddRepositories()
     .AddApplicationServices()
     .AddKeycloak(builder.Configuration)
     .AddKeycloakAuthentication();
