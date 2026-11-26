@@ -36,9 +36,7 @@ public class RoleController : ControllerBase
     {
         var roles = await _roles.GetAllAsync(cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<IReadOnlyList<RoleResponse>>.Ok(roles, "Roles retrieved successfully."));
+        return Ok(ApiResponse<IReadOnlyList<RoleResponse>>.Ok(roles, "Roles retrieved successfully."));
     }
 
     [HttpGet("roles/{id:guid}")]
@@ -46,9 +44,7 @@ public class RoleController : ControllerBase
     {
         var role = await _roles.GetByIdAsync(id, cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<RoleResponse>.Ok(role, "Role retrieved successfully."));
+        return Ok(ApiResponse<RoleResponse>.Ok(role, "Role retrieved successfully."));
     }
 
     [HttpPut("roles/{id:guid}")]
@@ -59,9 +55,7 @@ public class RoleController : ControllerBase
     {
         var role = await _roles.UpdateAsync(id, request, cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<RoleResponse>.Ok(role, "Role updated successfully."));
+        return Ok(ApiResponse<RoleResponse>.Ok(role, "Role updated successfully."));
     }
 
     [HttpDelete("roles/{id:guid}")]
@@ -69,7 +63,7 @@ public class RoleController : ControllerBase
     {
         await _roles.DeleteAsync(id, cancellationToken);
 
-        return NoContent();
+        return Ok(ApiResponse<object?>.Ok(null, "Role deleted successfully."));
     }
 
     [HttpGet("users/{userId:guid}/roles")]
@@ -77,9 +71,7 @@ public class RoleController : ControllerBase
     {
         var roles = await _roles.GetUserRolesAsync(userId, cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<IReadOnlyList<string>>.Ok(roles, "User roles retrieved successfully."));
+        return Ok(ApiResponse<IReadOnlyList<string>>.Ok(roles, "User roles retrieved successfully."));
     }
 
     [HttpPost("users/{userId:guid}/roles/{roleName}")]
@@ -90,9 +82,7 @@ public class RoleController : ControllerBase
     {
         await _roles.AssignAsync(userId, roleName, cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<object>.Ok(new { role = roleName }, "Role assigned successfully."));
+        return Ok(ApiResponse<object>.Ok(new { role = roleName }, "Role assigned successfully."));
     }
 
     [HttpDelete("users/{userId:guid}/roles/{roleName}")]
@@ -103,6 +93,6 @@ public class RoleController : ControllerBase
     {
         await _roles.RemoveAsync(userId, roleName, cancellationToken);
 
-        return NoContent();
+        return Ok(ApiResponse<object?>.Ok(null, "Role removed successfully."));
     }
 }

@@ -6,7 +6,7 @@ one database per service, a single API gateway, RabbitMQ events, a React dashboa
 and the required DevOps pipeline.
 
 Stack: **.NET 10 / ASP.NET Core**, **React + TypeScript + Vite**, **PostgreSQL**,
-**RabbitMQ**, **ASP.NET Core Identity**, **YARP**, **Nginx Ingress**, **Docker**,
+**RabbitMQ**, **Keycloak**, **YARP**, **Nginx Ingress**, **Docker**,
 **Kubernetes**, **Jenkins**, **Terraform**, **Ansible**, **Prometheus + Grafana**.
 
 > `bin/`, `obj/`, `node_modules/`, and `dist/` are build output and are not shown.

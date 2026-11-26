@@ -48,7 +48,7 @@ builder.Services.AddDbContext<AuthDbContext>((serviceProvider, options) =>
             "Set the ConnectionStrings__AuthDb environment variable or use user secrets.");
     }
 
-    options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure());
+    options.UseNpgsql(connectionString, sql => sql.EnableRetryOnFailure());
 });
 
 builder.Services.AddScoped<IUserRepository, UserRepository>();

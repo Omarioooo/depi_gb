@@ -35,12 +35,10 @@ public class AdminController : ControllerBase
             TotalPages = result.TotalPages
         };
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<IReadOnlyList<UserResponse>>.Ok(
-                result.Items,
-                "Users retrieved successfully.",
-                meta));
+        return Ok(ApiResponse<IReadOnlyList<UserResponse>>.Ok(
+            result.Items,
+            "Users retrieved successfully.",
+            meta));
     }
 
     [HttpGet("{id:guid}")]
@@ -48,9 +46,7 @@ public class AdminController : ControllerBase
     {
         var user = await _users.GetByIdAsync(id, cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<UserResponse>.Ok(user, "User retrieved successfully."));
+        return Ok(ApiResponse<UserResponse>.Ok(user, "User retrieved successfully."));
     }
 
     [HttpPut("{id:guid}")]
@@ -61,9 +57,7 @@ public class AdminController : ControllerBase
     {
         var user = await _users.UpdateAsync(id, request, cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<UserResponse>.Ok(user, "User updated successfully."));
+        return Ok(ApiResponse<UserResponse>.Ok(user, "User updated successfully."));
     }
 
     [HttpDelete("{id:guid}")]
@@ -71,6 +65,6 @@ public class AdminController : ControllerBase
     {
         await _users.DeleteAsync(id, cancellationToken);
 
-        return NoContent();
+        return Ok(ApiResponse<object?>.Ok(null, "User deleted successfully."));
     }
 }
