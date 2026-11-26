@@ -24,7 +24,7 @@ Keycloak is the source of truth for both.
 KeycloakAuthService/
 ├── KeycloakAuthService.Domain/          User entity, DefaultRoles constants
 ├── KeycloakAuthService.Application/     DTOs, interfaces, services, ApiResponse
-├── KeycloakAuthService.Infrastructure/  EF Core + SQL Server, Keycloak Admin API client
+├── KeycloakAuthService.Infrastructure/  EF Core + PostgreSQL, Keycloak Admin API client
 ├── KeycloakAuthService.API/             Controllers, JWT setup, middleware, Program.cs
 ├── KeycloakAuthService.Tests/           xUnit + FakeItEasy unit and API tests
 ├── Dockerfile
@@ -35,16 +35,18 @@ Dependencies point inward only: `API -> Infrastructure -> Application -> Domain`
 
 ## Databases
 
-One SQL Server instance, three logically independent databases:
+One PostgreSQL instance, one logically independent database per service:
 
 | Database | Owner | Contents |
 |---|---|---|
-| `AuthDB` | this service | `Users` table only |
-| `KeycloakDB` | Keycloak | Keycloak's internal tables |
-| `InventoryDB` | Inventory business services | reserved; this service never connects |
+| `auth_db` | this service | `Users` table only |
+| `keycloak_db` | Keycloak | Keycloak's internal tables |
+| `product_db` | Product service | Product tables |
+| `inventory_db` | Inventory service | Stock tables |
 
-There are no shared tables, joins or cross-database foreign keys. The service
-reads its connection string from `ConnectionStrings:AuthDb` only.
+There are no shared tables, joins or cross-database foreign keys. This service
+reads its connection string from `ConnectionStrings:AuthDb` only and never
+connects to another service's database.
 
 ## API
 
@@ -189,22 +191,35 @@ docker compose up -d --build
 |---|---|
 | Auth API | <http://localhost:5080> |
 | Keycloak | <http://localhost:6666> |
-| SQL Server | `localhost:1433` |
+| PostgreSQL | `localhost:5432` |
 
-`.env.example` is the single source of truth for the Compose stack: host ports
-(`SQLSERVER_HOST_PORT`, `KEYCLOAK_HOST_PORT`, `KEYCLOAK_MANAGEMENT_HOST_PORT`,
-`AUTH_SERVICE_HOST_PORT`), database names (`AUTH_DB_NAME`, `KEYCLOAK_DB_NAME`,
-`INVENTORY_DB_NAME`), Keycloak URLs, realm/client IDs, audience, and every
-password or secret. Compose fails with the variable name when one is missing.
+`.env.example` documents host ports (`POSTGRES_HOST_PORT`, `KEYCLOAK_HOST_PORT`,
+`KEYCLOAK_MANAGEMENT_HOST_PORT`, `AUTH_SERVICE_HOST_PORT`), database names
+(`AUTH_DB_NAME`, `KEYCLOAK_DB_NAME`, `PRODUCT_DB_NAME`, `INVENTORY_DB_NAME`),
+the per-service database roles (`AUTH_DB_USER`/`AUTH_DB_PASSWORD`, ...), Keycloak
+URLs, realm/client IDs, audience, and application secrets. Compose reads these
+from `.env`; keep the two files in sync.
 
-A one-shot `sqlserver-init` service runs `docker/sql/init-databases.sql` after
-SQL Server is healthy. It creates the three databases (including the KeycloakDB
-collation and snapshot setting), then exits; it is not part of the running stack.
+This repository does not create databases or roles. `auth_db` and the
+`auth_service` login role must already exist before the service starts;
+provisioning is expected to be handled by deployment tooling (planned: Ansible)
+outside this repository. Compose uses the `*_DB_NAME`, `*_DB_USER`, and
+`*_DB_PASSWORD` values from `.env` to build the connection string, so they must
+match what the external provisioning created. Each role can connect only to its
+own database. See
+[`documentation/database-operations.md`](../../../documentation/database-operations.md)
+for details.
+
+The default stack starts PostgreSQL and Keycloak. This service, Product,
+Inventory, and Procurement are declared behind the optional `pending` profile
+because they cannot run yet (missing Dockerfiles or an unfinished
+implementation).
 
 The API does not create its tables on startup. Run the migration command in the
-[Migrations](#migrations) section once after SQL Server is up, otherwise the API
-starts but every user endpoint fails. Keycloak takes longer to boot than the API;
-requests that need Keycloak may return `502` until it is ready.
+[Migrations](#migrations) section once after PostgreSQL is up, otherwise the API
+starts but every user endpoint fails. There are no Compose healthchecks at this
+stage: this service starts after the Keycloak container starts, not after
+Keycloak is fully ready, so it must tolerate Keycloak still initializing.
 
 ## Migrations
 
@@ -216,7 +231,7 @@ user secrets. No placeholder connection string exists in the code.
 ```bash
 cd backend/services/KeycloakAuthService
 
-export ConnectionStrings__AuthDb="Server=localhost,1433;Database=AuthDB;User Id=sa;Password=<SQLSERVER_SA_PASSWORD>;TrustServerCertificate=True;Encrypt=False"
+export ConnectionStrings__AuthDb="Host=localhost;Port=5432;Database=auth_db;Username=auth_service;Password=<AUTH_DB_PASSWORD>"
 
 dotnet ef database update \
   --project KeycloakAuthService.Infrastructure \
@@ -234,13 +249,13 @@ dotnet ef migrations add <MigrationName> \
 
 ## Run locally without Docker
 
-1. Start SQL Server and Keycloak (`docker compose up -d sqlserver sqlserver-init keycloak`).
+1. Start PostgreSQL and Keycloak (`docker compose up -d postgres keycloak`).
 2. Store the connection string and secrets in user secrets:
 
 ```bash
 cd backend/services/KeycloakAuthService/KeycloakAuthService.API
 dotnet user-secrets init
-dotnet user-secrets set "ConnectionStrings:AuthDb" "Server=localhost,1433;Database=AuthDB;User Id=sa;Password=...;TrustServerCertificate=True;Encrypt=False"
+dotnet user-secrets set "ConnectionStrings:AuthDb" "Host=localhost;Port=5432;Database=auth_db;Username=auth_service;Password=..."
 dotnet user-secrets set "Keycloak:ClientSecret" "..."
 dotnet user-secrets set "Keycloak:AdminClientSecret" "..."
 ```
@@ -301,9 +316,14 @@ X-Test-Roles: staff,system_administrator
 - **Manual migrations.** The API never applies migrations at startup. Every
   deployment runs `dotnet ef database update` as its own step before starting the
   service.
-- **SQL Server credentials.** The local Compose file connects as `sa` for
-  simplicity. For anything beyond local development, create dedicated logins per
-  database and store them in Kubernetes Secrets.
+- **PostgreSQL credentials.** The local Compose file uses one PostgreSQL server
+  with one database per service. Each service has its own login role and can
+  connect only to its own database; the `postgres` admin account is used only
+  for manual administration and backups. Databases and roles are provisioned
+  outside this repository (planned: Ansible). Services read their own
+  connection string from `.env`, so the database names, roles, and passwords
+  there must match the external provisioning. Use Kubernetes Secrets for
+  deployments.
 - **Keycloak hostname.** Compose sets `KC_HOSTNAME` to the public URL
   (`http://localhost:6666`) and enables
   `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true`. Tokens therefore carry the public

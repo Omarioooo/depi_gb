@@ -54,7 +54,7 @@ public sealed class AuthApiFactory : WebApplicationFactory<Program>
         {
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:AuthDb"] = "Server=unused;Database=unused;",
+                ["ConnectionStrings:AuthDb"] = "Host=unused;Database=unused;",
                 ["Keycloak:BaseUrl"] = "http://keycloak.test",
                 ["Keycloak:Realm"] = "test-realm",
                 ["Keycloak:ClientId"] = "test-client",
@@ -67,7 +67,7 @@ public sealed class AuthApiFactory : WebApplicationFactory<Program>
 
         builder.ConfigureTestServices(services =>
         {
-            // Replace the real SQL Server context and Keycloak client with test doubles.
+            // Replace the real PostgreSQL context and Keycloak client with test doubles.
             services.RemoveAll<IDbContextOptionsConfiguration<AuthDbContext>>();
             services.RemoveAll<DbContextOptions<AuthDbContext>>();
             services.RemoveAll<DbContextOptions>();
