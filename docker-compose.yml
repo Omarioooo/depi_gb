@@ -23,12 +23,11 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
       KC_DB: postgres
-      KC_DB_URL: "jdbc:postgresql://postgres:5432/${KEYCLOAK_DB_NAME}"
+      KC_DB_URL: "jdbc:postgresql://postgres:${POSTGRES_HOST_PORT}/${KEYCLOAK_DB_NAME}"
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_HOST_PORT}
       KC_HTTP_ENABLED: "true"
-      KC_HEALTH_ENABLED: "true"
-      KC_METRICS_ENABLED: "true"
     ports:
       - "${KEYCLOAK_HOST_PORT}:8080"
       - "${KEYCLOAK_MANAGEMENT_HOST_PORT}:9000"
@@ -89,8 +88,6 @@ services:
       Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
     depends_on:
       postgres:
-        condition: service_healthy
-      keycloak:
         condition: service_started
     restart: unless-stopped
 
@@ -152,4 +149,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  postgres-data:
+  postgres-data: {}
