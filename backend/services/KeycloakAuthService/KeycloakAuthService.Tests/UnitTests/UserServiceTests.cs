@@ -153,42 +153,116 @@ public class UserServiceTests
 
         var request = new UpdateUserRequest
         {
-            Username = "jane.updated",
             Email = "jane.updated@example.com",
-            FirstName = "Jane",
-            LastName = "Doe"
+            FirstName = "Janet",
+            LastName = "Smith"
         };
 
         var result = await _service.UpdateAsync(user.Id, request);
 
         A.CallTo(() => _keycloak.UpdateUserAsync(
-                user.KeycloakId, "jane.updated", "jane.updated@example.com", A<CancellationToken>._))
+                user.KeycloakId, "jane.updated@example.com", A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
         A.CallTo(() => _users.SaveChangesAsync(A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
 
-        Assert.Equal("jane.updated", result.Username);
+        Assert.Equal("jane.updated@example.com", result.Email);
+        Assert.Equal("Janet", result.FirstName);
+        Assert.Equal("Smith", result.LastName);
     }
 
     [Fact]
-    public async Task UpdateAsync_throws_conflict_when_username_belongs_to_another_user()
+    public async Task UpdateAsync_never_changes_username()
     {
         var user = NewUser("jane");
         A.CallTo(() => _users.GetByIdAsync(user.Id, A<CancellationToken>._)).Returns(user);
-        A.CallTo(() => _users.UsernameExistsForOtherUserAsync(
-                "taken", user.Id, A<CancellationToken>._))
+
+        var request = new UpdateUserRequest
+        {
+            Email = "jane.updated@example.com",
+            FirstName = "Janet",
+            LastName = "Smith"
+        };
+
+        var result = await _service.UpdateAsync(user.Id, request);
+
+        Assert.Equal("jane", user.Username);
+        Assert.Equal("jane", result.Username);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_throws_conflict_when_email_belongs_to_another_user()
+    {
+        var user = NewUser("jane");
+        A.CallTo(() => _users.GetByIdAsync(user.Id, A<CancellationToken>._)).Returns(user);
+        A.CallTo(() => _users.EmailExistsForOtherUserAsync(
+                "taken@example.com", user.Id, A<CancellationToken>._))
             .Returns(true);
 
         var request = new UpdateUserRequest
         {
-            Username = "taken",
-            Email = "jane@example.com"
+            Email = "taken@example.com"
         };
 
         await Assert.ThrowsAsync<ConflictException>(() => _service.UpdateAsync(user.Id, request));
 
         A.CallTo(() => _keycloak.UpdateUserAsync(
-                A<Guid>._, A<string>._, A<string>._, A<CancellationToken>._))
+                A<Guid>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        Assert.Equal("jane", user.Username);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_without_email_preserves_email_and_skips_keycloak()
+    {
+        var user = NewUser("jane");
+        A.CallTo(() => _users.GetByIdAsync(user.Id, A<CancellationToken>._)).Returns(user);
+
+        var request = new UpdateUserRequest
+        {
+            FirstName = "Janet",
+            LastName = "Smith"
+        };
+
+        var result = await _service.UpdateAsync(user.Id, request);
+
+        Assert.Equal("jane@example.com", user.Email);
+        Assert.Equal("jane@example.com", result.Email);
+        Assert.Equal("Janet", result.FirstName);
+        Assert.Equal("Smith", result.LastName);
+
+        A.CallTo(() => _keycloak.UpdateUserAsync(
+                A<Guid>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _users.EmailExistsForOtherUserAsync(
+                A<string>._, A<Guid>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => _users.SaveChangesAsync(A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task UpdateAsync_with_empty_or_whitespace_email_preserves_existing_email(
+        string email)
+    {
+        var user = NewUser("jane");
+        A.CallTo(() => _users.GetByIdAsync(user.Id, A<CancellationToken>._)).Returns(user);
+
+        var request = new UpdateUserRequest
+        {
+            Email = email,
+            FirstName = "Janet"
+        };
+
+        var result = await _service.UpdateAsync(user.Id, request);
+
+        Assert.Equal("jane@example.com", user.Email);
+        Assert.Equal("jane@example.com", result.Email);
+
+        A.CallTo(() => _keycloak.UpdateUserAsync(
+                A<Guid>._, A<string>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
 
@@ -205,6 +279,52 @@ public class UserServiceTests
         A.CallTo(() => _users.Remove(user)).MustHaveHappenedOnceExactly();
         A.CallTo(() => _users.SaveChangesAsync(A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("staff")]
+    [InlineData("  staff  ")]
+    public async Task RegisterAsync_assigns_staff_when_role_is_omitted_or_staff(string? role)
+    {
+        var keycloakId = Guid.NewGuid();
+        A.CallTo(() => _keycloak.CreateUserAsync(
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+            .Returns(keycloakId);
+
+        await _service.RegisterAsync(NewRegisterRequest(), role);
+
+        A.CallTo(() => _keycloak.AssignRealmRoleAsync(
+                keycloakId, DefaultRoles.Staff, A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData(DefaultRoles.Manager)]
+    [InlineData(DefaultRoles.SystemAdministrator)]
+    public async Task RegisterAsync_rejects_privileged_roles(string role)
+    {
+        await Assert.ThrowsAsync<ForbiddenException>(
+            () => _service.RegisterAsync(NewRegisterRequest(), role));
+
+        A.CallTo(() => _keycloak.CreateUserAsync(
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("Manager")]
+    public async Task RegisterAsync_rejects_unknown_roles(string role)
+    {
+        await Assert.ThrowsAsync<BadRequestException>(
+            () => _service.RegisterAsync(NewRegisterRequest(), role));
+
+        A.CallTo(() => _keycloak.CreateUserAsync(
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
     }
 
     private static RegisterRequest NewRegisterRequest() => new()
