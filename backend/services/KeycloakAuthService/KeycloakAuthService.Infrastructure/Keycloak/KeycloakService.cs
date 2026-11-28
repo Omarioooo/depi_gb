@@ -53,6 +53,14 @@ public sealed class KeycloakService : IKeycloakService
             },
             cancellationToken);
 
+        var rawBody = await response.Content.ReadAsStringAsync(cancellationToken);
+        
+        _logger.LogWarning(
+            "Keycloak token endpoint failed. Status: {StatusCode}. Body: {Body}",
+            (int)response.StatusCode,
+            rawBody
+        );
+        
         if (!response.IsSuccessStatusCode)
         {
             var error = await ReadTokenErrorAsync(response, "password login", cancellationToken);
@@ -249,7 +257,6 @@ public sealed class KeycloakService : IKeycloakService
 
     public async Task UpdateUserAsync(
         Guid keycloakUserId,
-        string username,
         string email,
         CancellationToken cancellationToken = default)
     {
@@ -271,7 +278,6 @@ public sealed class KeycloakService : IKeycloakService
             JsonSerializerOptions.Web,
             cancellationToken) ?? throw new KeycloakException(UpstreamErrorMessage);
 
-        representation["username"] = username;
         representation["email"] = email;
         representation["emailVerified"] = true;
 
@@ -284,7 +290,7 @@ public sealed class KeycloakService : IKeycloakService
         if (putResponse.StatusCode == HttpStatusCode.Conflict)
         {
             await LogAdminFailureAsync(putResponse, "update user", cancellationToken);
-            throw new ConflictException("A user with the same username or email already exists.");
+            throw new ConflictException("A user with the same email already exists.");
         }
 
         await EnsureAdminSuccessAsync(putResponse, "update user", cancellationToken);

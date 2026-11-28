@@ -1,5 +1,8 @@
 @KeycloakAuthService.API_HostAddress = http://localhost:5080
 
+# Login uses Keycloak Direct Access Grant for the current development phase.
+# It is temporary and is not the intended browser login flow.
+
 ### Register a new user
 POST {{KeycloakAuthService.API_HostAddress}}/api/auth/register
 Content-Type: application/json
@@ -43,8 +46,9 @@ Content-Type: application/json
   "newPassword": "ChangeMe_456!"
 }
 
-### Logout
+### Logout (requires the access token and the matching refresh token)
 POST {{KeycloakAuthService.API_HostAddress}}/api/auth/logout
+Authorization: Bearer {{access_token}}
 Content-Type: application/json
 
 {
@@ -54,6 +58,16 @@ Content-Type: application/json
 ### List users (system_administrator only)
 GET {{KeycloakAuthService.API_HostAddress}}/api/admin/users?page=1&pageSize=10
 Authorization: Bearer {{access_token}}
+
+### Update a user (system_administrator only; email is optional)
+PUT {{KeycloakAuthService.API_HostAddress}}/api/admin/users/{{user_id}}
+Authorization: Bearer {{access_token}}
+Content-Type: application/json
+
+{
+  "firstName": "Jane",
+  "lastName": "Doe"
+}
 
 ### List roles (system_administrator only)
 GET {{KeycloakAuthService.API_HostAddress}}/api/roles
