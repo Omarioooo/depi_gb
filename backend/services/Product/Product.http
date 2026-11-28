@@ -1,6 +1,30 @@
 @Product_HostAddress = http://localhost:5249
 
-GET {{Product_HostAddress}}/weatherforecast/
+# Product currently has no JWT validation. These endpoints must only be
+# reached through the future secured API Gateway, never exposed publicly.
+
+### Create a product
+POST {{Product_HostAddress}}/api/products
+Content-Type: application/json
+
+{
+  "sku": "SKU-1001",
+  "name": "Example product",
+  "category": "General",
+  "unitOfMeasure": "piece",
+  "description": "Example description"
+}
+
+###
+
+### List products
+GET {{Product_HostAddress}}/api/products?page=1&pageSize=20
+Accept: application/json
+
+###
+
+### Get one product
+GET {{Product_HostAddress}}/api/products/11111111-1111-1111-1111-111111111111
 Accept: application/json
 
 ###

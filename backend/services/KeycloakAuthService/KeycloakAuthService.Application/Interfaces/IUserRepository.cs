@@ -12,11 +12,6 @@ public interface IUserRepository
 
     Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken = default);
 
-    Task<bool> UsernameExistsForOtherUserAsync(
-        string username,
-        Guid excludedUserId,
-        CancellationToken cancellationToken = default);
-
     Task<bool> EmailExistsForOtherUserAsync(
         string email,
         Guid excludedUserId,

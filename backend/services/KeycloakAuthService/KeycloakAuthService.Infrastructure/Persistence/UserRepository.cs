@@ -25,14 +25,6 @@ public class UserRepository : IUserRepository
     public Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken = default)
         => _dbContext.Users.AnyAsync(x => x.Email == email, cancellationToken);
 
-    public Task<bool> UsernameExistsForOtherUserAsync(
-        string username,
-        Guid excludedUserId,
-        CancellationToken cancellationToken = default)
-        => _dbContext.Users.AnyAsync(
-            x => x.Username == username && x.Id != excludedUserId,
-            cancellationToken);
-
     public Task<bool> EmailExistsForOtherUserAsync(
         string email,
         Guid excludedUserId,

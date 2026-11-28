@@ -33,7 +33,6 @@ public interface IKeycloakService
 
     Task UpdateUserAsync(
         Guid keycloakUserId,
-        string username,
         string email,
         CancellationToken cancellationToken = default);
 

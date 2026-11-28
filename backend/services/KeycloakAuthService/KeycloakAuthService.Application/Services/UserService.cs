@@ -28,11 +28,14 @@ public class UserService
 
     public async Task<UserResponse> RegisterAsync(
         RegisterRequest request,
+        string? requestedRole = null,
         CancellationToken cancellationToken = default)
     {
+        var role = ResolveRegistrationRole(requestedRole);
+
         var username = request.Username.Trim();
         var email = request.Email.Trim();
-
+        
         if (await _users.UsernameExistsAsync(username, cancellationToken))
         {
             throw new ConflictException("Username is already taken.");
@@ -42,7 +45,7 @@ public class UserService
         {
             throw new ConflictException("Email is already registered.");
         }
-
+        
         var keycloakId = await _keycloak.CreateUserAsync(
             username,
             email,
@@ -51,14 +54,15 @@ public class UserService
 
         try
         {
-            await _keycloak.AssignRealmRoleAsync(keycloakId, DefaultRoles.Staff, cancellationToken);
+            Console.WriteLine("Start assign user to role with keycloak");
+            await _keycloak.AssignRealmRoleAsync(keycloakId, role, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            await RollbackKeycloakUserAsync(keycloakId, "assign the default role", cancellationToken);
+            await RollbackKeycloakUserAsync(keycloakId, "assign the role", cancellationToken);
 
             throw new KeycloakException(
-                "The default role could not be assigned, so the registration was cancelled. " +
+                "The role could not be assigned, so the registration was cancelled. " +
                 "Please contact an administrator.",
                 exception);
         }
@@ -125,23 +129,23 @@ public class UserService
         var user = await _users.GetByIdAsync(id, cancellationToken)
             ?? throw new NotFoundException("User not found.");
 
-        var username = request.Username.Trim();
-        var email = request.Email.Trim();
+        var email = string.IsNullOrWhiteSpace(request.Email)
+            ? null
+            : request.Email.Trim();
 
-        if (await _users.UsernameExistsForOtherUserAsync(username, id, cancellationToken))
-        {
-            throw new ConflictException("Username is already taken.");
-        }
-
-        if (await _users.EmailExistsForOtherUserAsync(email, id, cancellationToken))
+        if (email is not null &&
+            await _users.EmailExistsForOtherUserAsync(email, id, cancellationToken))
         {
             throw new ConflictException("Email is already registered.");
         }
 
-        await _keycloak.UpdateUserAsync(user.KeycloakId, username, email, cancellationToken);
+        if (email is not null)
+        {
+            await _keycloak.UpdateUserAsync(user.KeycloakId, email, cancellationToken);
 
-        user.Username = username;
-        user.Email = email;
+            user.Email = email;
+        }
+
         user.FirstName = request.FirstName?.Trim() ?? string.Empty;
         user.LastName = request.LastName?.Trim() ?? string.Empty;
 
@@ -180,5 +184,34 @@ public class UserService
                 keycloakId,
                 failedStep);
         }
+    }
+
+    /// <summary>
+    /// Resolves the role for a public registration. Only <c>staff</c> may be
+    /// assigned here; privileged roles need a separate, authorized flow.
+    /// </summary>
+    private static string ResolveRegistrationRole(string? requestedRole)
+    {
+        var role = requestedRole?.Trim();
+
+        if (string.IsNullOrEmpty(role))
+        {
+            return DefaultRoles.Staff;
+        }
+
+        if (role is DefaultRoles.Manager or DefaultRoles.SystemAdministrator)
+        {
+            throw new ForbiddenException(
+                $"Assigning the '{role}' role is not allowed during public registration.");
+        }
+
+        if (role != DefaultRoles.Staff)
+        {
+            throw new BadRequestException(
+                $"Role '{role}' is not supported. Allowed values: " +
+                string.Join(", ", DefaultRoles.All.OrderBy(name => name)));
+        }
+
+        return role;
     }
 }

@@ -24,9 +24,10 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Register(
         RegisterRequest request,
-        CancellationToken cancellationToken)
+        [FromQuery] string? role = null,
+        CancellationToken cancellationToken = default)
     {
-        var user = await _users.RegisterAsync(request, cancellationToken);
+        var user = await _users.RegisterAsync(request, role, cancellationToken);
 
         return StatusCode(
             StatusCodes.Status201Created,
