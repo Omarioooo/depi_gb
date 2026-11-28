@@ -214,8 +214,6 @@ public sealed class KeycloakService : IKeycloakService
         string username,
         string email,
         string password,
-        string? firstName,
-        string? lastName,
         CancellationToken cancellationToken = default)
     {
         using var response = await SendAdminAsync(
@@ -225,8 +223,6 @@ public sealed class KeycloakService : IKeycloakService
             {
                 username,
                 email,
-                firstName,
-                lastName,
                 enabled = true,
                 emailVerified = true,
                 credentials = new[]
@@ -261,9 +257,7 @@ public sealed class KeycloakService : IKeycloakService
 
     public async Task UpdateUserAsync(
         Guid keycloakUserId,
-        string? email,
-        string? firstName,
-        string? lastName,
+        string email,
         CancellationToken cancellationToken = default)
     {
         // Keycloak replaces the whole user on PUT, so read the current representation first.
@@ -284,21 +278,8 @@ public sealed class KeycloakService : IKeycloakService
             JsonSerializerOptions.Web,
             cancellationToken) ?? throw new KeycloakException(UpstreamErrorMessage);
 
-        if (email is not null)
-        {
-            representation["email"] = email;
-            representation["emailVerified"] = true;
-        }
-
-        if (firstName is not null)
-        {
-            representation["firstName"] = firstName;
-        }
-
-        if (lastName is not null)
-        {
-            representation["lastName"] = lastName;
-        }
+        representation["email"] = email;
+        representation["emailVerified"] = true;
 
         using var putResponse = await SendAdminAsync(
             HttpMethod.Put,
@@ -331,62 +312,6 @@ public sealed class KeycloakService : IKeycloakService
         }
 
         await EnsureAdminSuccessAsync(response, "delete user", cancellationToken);
-    }
-
-    public async Task<KeycloakUser?> GetUserAsync(
-        Guid keycloakUserId,
-        CancellationToken cancellationToken = default)
-    {
-        using var response = await SendAdminAsync(
-            HttpMethod.Get,
-            $"/users/{keycloakUserId}",
-            null,
-            cancellationToken);
-
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            return null;
-        }
-
-        await EnsureAdminSuccessAsync(response, "get user", cancellationToken);
-
-        var user = await response.Content.ReadFromJsonAsync<UserRepresentation>(
-            JsonSerializerOptions.Web,
-            cancellationToken);
-
-        return user is null ? null : Map(user);
-    }
-
-    public async Task<(IReadOnlyList<KeycloakUser> Items, int TotalCount)> GetUsersAsync(
-        int first,
-        int max,
-        CancellationToken cancellationToken = default)
-    {
-        using var listResponse = await SendAdminAsync(
-            HttpMethod.Get,
-            $"/users?first={first}&max={max}&briefRepresentation=false",
-            null,
-            cancellationToken);
-
-        await EnsureAdminSuccessAsync(listResponse, "list users", cancellationToken);
-
-        var users = await listResponse.Content.ReadFromJsonAsync<List<UserRepresentation>>(
-            JsonSerializerOptions.Web,
-            cancellationToken);
-
-        using var countResponse = await SendAdminAsync(
-            HttpMethod.Get,
-            "/users/count",
-            null,
-            cancellationToken);
-
-        await EnsureAdminSuccessAsync(countResponse, "count users", cancellationToken);
-
-        var totalCount = await countResponse.Content.ReadFromJsonAsync<int>(
-            JsonSerializerOptions.Web,
-            cancellationToken);
-
-        return (users?.Select(Map).ToList() ?? new List<KeycloakUser>(), totalCount);
     }
 
     public async Task<IReadOnlyList<string>> GetUserRolesAsync(
@@ -612,15 +537,7 @@ public sealed class KeycloakService : IKeycloakService
         {
             var client = CreateClient();
 
-            var response = await client.SendAsync(request, cancellationToken);
-
-            _logger.LogInformation(
-                "Keycloak request {Method} {Url} returned {StatusCode}",
-                request.Method,
-                request.RequestUri,
-                (int)response.StatusCode);
-
-            return response;
+            return await client.SendAsync(request, cancellationToken);
         }
         catch (Exception exception)
             when (!cancellationToken.IsCancellationRequested
@@ -735,20 +652,4 @@ public sealed class KeycloakService : IKeycloakService
 
     private static KeycloakRole Map(RoleRepresentation role)
         => new(role.Id, role.Name, role.Description);
-
-    private static KeycloakUser Map(UserRepresentation user)
-    {
-        if (!Guid.TryParse(user.Id, out var id))
-        {
-            throw new KeycloakException(UpstreamErrorMessage);
-        }
-
-        return new KeycloakUser(
-            id,
-            user.Username,
-            user.Email ?? string.Empty,
-            user.FirstName ?? string.Empty,
-            user.LastName ?? string.Empty,
-            user.Enabled);
-    }
 }
