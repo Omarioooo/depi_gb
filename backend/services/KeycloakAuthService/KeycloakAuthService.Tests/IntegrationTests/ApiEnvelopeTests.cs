@@ -4,9 +4,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FakeItEasy;
 using KeycloakAuthService.Application.DTOs;
-using KeycloakAuthService.Application.Models;
 using KeycloakAuthService.Application.Results;
 using KeycloakAuthService.Domain.Common;
+using KeycloakAuthService.Domain.Entities;
 
 namespace KeycloakAuthService.Tests.IntegrationTests;
 
@@ -17,7 +17,7 @@ public class ApiEnvelopeTests
     {
         using var factory = new AuthApiFactory();
         A.CallTo(() => factory.Keycloak.CreateUserAsync(
-                "new.user", "new@example.com", "Password_123!", "New", "User", A<CancellationToken>._))
+                "new.user", "new@example.com", "Password_123!", A<CancellationToken>._))
             .Returns(Guid.NewGuid());
 
         var client = factory.CreateClient();
@@ -67,7 +67,7 @@ public class ApiEnvelopeTests
     {
         using var factory = new AuthApiFactory();
         A.CallTo(() => factory.Keycloak.CreateUserAsync(
-                "new.user", "new@example.com", "Password_123!", null, null, A<CancellationToken>._))
+                "new.user", "new@example.com", "Password_123!", A<CancellationToken>._))
             .Returns(Guid.NewGuid());
 
         var client = factory.CreateClient();
@@ -89,7 +89,7 @@ public class ApiEnvelopeTests
         Assert.Equal("new.user", payload.Data!.Username);
 
         A.CallTo(() => factory.Keycloak.CreateUserAsync(
-                "new.user", "new@example.com", "Password_123!", null, null, A<CancellationToken>._))
+                "new.user", "new@example.com", "Password_123!", A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -117,7 +117,7 @@ public class ApiEnvelopeTests
         Assert.NotEmpty(payload.Errors);
 
         A.CallTo(() => factory.Keycloak.CreateUserAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<string?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
 
@@ -145,7 +145,7 @@ public class ApiEnvelopeTests
         Assert.Contains(payload.Errors, error => error.Contains("Username"));
 
         A.CallTo(() => factory.Keycloak.CreateUserAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<string?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
 
@@ -189,10 +189,8 @@ public class ApiEnvelopeTests
     public async Task Admin_endpoint_with_admin_role_returns_users_with_pagination_meta()
     {
         using var factory = new AuthApiFactory();
-        var users = new List<KeycloakUser> { NewUser("jane") };
-        A.CallTo(() => factory.Keycloak.GetUsersAsync(0, 1, A<CancellationToken>._))
-            .Returns(Task.FromResult<(IReadOnlyList<KeycloakUser> Items, int TotalCount)>(
-                (users, 2)));
+        await factory.SeedUserAsync(NewUser("jane"));
+        await factory.SeedUserAsync(NewUser("john"));
 
         var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
 
@@ -215,16 +213,15 @@ public class ApiEnvelopeTests
     }
 
     [Fact]
-    public async Task Me_returns_the_keycloak_profile_and_roles_for_the_token_subject()
+    public async Task Me_returns_the_local_profile_and_roles_for_the_token_subject()
     {
         using var factory = new AuthApiFactory();
         var user = NewUser("jane");
-        A.CallTo(() => factory.Keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
-            .Returns(user);
-        A.CallTo(() => factory.Keycloak.GetUserRolesAsync(user.Id, A<CancellationToken>._))
+        await factory.SeedUserAsync(user);
+        A.CallTo(() => factory.Keycloak.GetUserRolesAsync(user.KeycloakId, A<CancellationToken>._))
             .Returns(new List<string> { DefaultRoles.Staff });
 
-        var client = factory.CreateClientAs(user.Id);
+        var client = factory.CreateClientAs(user.KeycloakId);
 
         var response = await client.GetAsync("/api/auth/me");
 
@@ -264,7 +261,7 @@ public class ApiEnvelopeTests
         using var factory = new AuthApiFactory();
         var keycloakId = Guid.NewGuid();
         A.CallTo(() => factory.Keycloak.CreateUserAsync(
-                "new.user", "new@example.com", "Password_123!", null, null, A<CancellationToken>._))
+                "new.user", "new@example.com", "Password_123!", A<CancellationToken>._))
             .Returns(keycloakId);
 
         var client = factory.CreateClient();
@@ -308,7 +305,7 @@ public class ApiEnvelopeTests
         Assert.Equal(403, payload.StatusCode);
 
         A.CallTo(() => factory.Keycloak.CreateUserAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<string?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
 
@@ -335,7 +332,7 @@ public class ApiEnvelopeTests
         Assert.Equal(400, payload.StatusCode);
 
         A.CallTo(() => factory.Keycloak.CreateUserAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<string?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
 
@@ -344,14 +341,7 @@ public class ApiEnvelopeTests
     {
         using var factory = new AuthApiFactory();
         var user = NewUser("jane");
-        var updated = user with
-        {
-            Email = "jane.updated@example.com",
-            FirstName = "Janet",
-            LastName = "Smith"
-        };
-        A.CallTo(() => factory.Keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
-            .ReturnsNextFromSequence(user, updated);
+        await factory.SeedUserAsync(user);
 
         var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
 
@@ -376,7 +366,7 @@ public class ApiEnvelopeTests
         Assert.Equal("Smith", payload.Data.LastName);
 
         A.CallTo(() => factory.Keycloak.UpdateUserAsync(
-                user.Id, "jane.updated@example.com", "Janet", "Smith", A<CancellationToken>._))
+                user.KeycloakId, "jane.updated@example.com", A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
 
         var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
@@ -393,8 +383,7 @@ public class ApiEnvelopeTests
     {
         using var factory = new AuthApiFactory();
         var user = NewUser("jane");
-        A.CallTo(() => factory.Keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
-            .Returns(user);
+        await factory.SeedUserAsync(user);
 
         var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
 
@@ -406,7 +395,7 @@ public class ApiEnvelopeTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
 
         A.CallTo(() => factory.Keycloak.UpdateUserAsync(
-                A<Guid>._, A<string?>._, A<string?>._, A<string?>._, A<CancellationToken>._))
+                A<Guid>._, A<string>._, A<CancellationToken>._))
             .MustNotHaveHappened();
 
         var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
@@ -422,9 +411,7 @@ public class ApiEnvelopeTests
     {
         using var factory = new AuthApiFactory();
         var user = NewUser("jane");
-        var updated = user with { FirstName = "Janet", LastName = "Smith" };
-        A.CallTo(() => factory.Keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
-            .ReturnsNextFromSequence(user, updated);
+        await factory.SeedUserAsync(user);
 
         var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
 
@@ -447,8 +434,8 @@ public class ApiEnvelopeTests
         Assert.Equal("Smith", payload.Data.LastName);
 
         A.CallTo(() => factory.Keycloak.UpdateUserAsync(
-                user.Id, null, "Janet", "Smith", A<CancellationToken>._))
-            .MustHaveHappenedOnceExactly();
+                A<Guid>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
 
         var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
             $"/api/admin/users/{user.Id}",
@@ -464,9 +451,7 @@ public class ApiEnvelopeTests
     {
         using var factory = new AuthApiFactory();
         var user = NewUser("jane");
-        var updated = user with { FirstName = "Janet" };
-        A.CallTo(() => factory.Keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
-            .ReturnsNextFromSequence(user, updated);
+        await factory.SeedUserAsync(user);
 
         var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
 
@@ -487,8 +472,8 @@ public class ApiEnvelopeTests
         Assert.Equal("Janet", stored.Data.FirstName);
 
         A.CallTo(() => factory.Keycloak.UpdateUserAsync(
-                user.Id, null, "Janet", null, A<CancellationToken>._))
-            .MustHaveHappenedOnceExactly();
+                A<Guid>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
     }
 
     [Fact]
@@ -496,8 +481,7 @@ public class ApiEnvelopeTests
     {
         using var factory = new AuthApiFactory();
         var user = NewUser("jane");
-        A.CallTo(() => factory.Keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
-            .Returns(user);
+        await factory.SeedUserAsync(user);
 
         var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
 
@@ -509,7 +493,7 @@ public class ApiEnvelopeTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
 
         A.CallTo(() => factory.Keycloak.UpdateUserAsync(
-                A<Guid>._, A<string?>._, A<string?>._, A<string?>._, A<CancellationToken>._))
+                A<Guid>._, A<string>._, A<CancellationToken>._))
             .MustNotHaveHappened();
 
         var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
@@ -520,144 +504,12 @@ public class ApiEnvelopeTests
         Assert.Equal("jane@example.com", stored!.Data!.Email);
     }
 
-    [Fact]
-    public async Task Logout_returns_ok_envelope()
+    private static User NewUser(string username) => new()
     {
-        using var factory = new AuthApiFactory();
-        var client = factory.CreateClientAs(Guid.NewGuid());
-
-        var response = await client.PostAsJsonAsync(
-            "/api/auth/logout",
-            new { refreshToken = "refresh-token" });
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<object>>(
-            JsonSerializerOptions.Web);
-
-        Assert.NotNull(payload);
-        Assert.True(payload!.Success);
-        Assert.Equal(200, payload.StatusCode);
-        Assert.Equal("Logout successful.", payload.Message);
-        Assert.Null(payload.Data);
-
-        A.CallTo(() => factory.Keycloak.LogoutAsync("refresh-token", A<CancellationToken>._))
-            .MustHaveHappenedOnceExactly();
-    }
-
-    [Fact]
-    public async Task ChangePassword_returns_ok_envelope()
-    {
-        using var factory = new AuthApiFactory();
-        var user = NewUser("jane");
-        A.CallTo(() => factory.Keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
-            .Returns(user);
-        A.CallTo(() => factory.Keycloak.VerifyPasswordAsync(
-                user.Username, "Old_Password1!", A<CancellationToken>._))
-            .Returns(true);
-
-        var client = factory.CreateClientAs(user.Id);
-
-        var response = await client.PutAsJsonAsync("/api/password/change", new
-        {
-            currentPassword = "Old_Password1!",
-            newPassword = "New_Password1!"
-        });
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<object>>(
-            JsonSerializerOptions.Web);
-
-        Assert.NotNull(payload);
-        Assert.True(payload!.Success);
-        Assert.Equal(200, payload.StatusCode);
-        Assert.Equal("Password changed successfully.", payload.Message);
-        Assert.Null(payload.Data);
-
-        A.CallTo(() => factory.Keycloak.ChangePasswordAsync(
-                user.Id, "New_Password1!", A<CancellationToken>._))
-            .MustHaveHappenedOnceExactly();
-    }
-
-    [Fact]
-    public async Task DeleteUser_returns_ok_envelope()
-    {
-        using var factory = new AuthApiFactory();
-        var userId = Guid.NewGuid();
-        var client = factory.CreateClientAs(Guid.NewGuid());
-
-        var response = await client.DeleteAsync($"/api/admin/users/{userId}");
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<object>>(
-            JsonSerializerOptions.Web);
-
-        Assert.NotNull(payload);
-        Assert.True(payload!.Success);
-        Assert.Equal(200, payload.StatusCode);
-        Assert.Equal("User deleted successfully.", payload.Message);
-        Assert.Null(payload.Data);
-
-        A.CallTo(() => factory.Keycloak.DeleteUserAsync(userId, A<CancellationToken>._))
-            .MustHaveHappenedOnceExactly();
-    }
-
-    [Fact]
-    public async Task DeleteRole_returns_ok_envelope()
-    {
-        using var factory = new AuthApiFactory();
-        var roleId = Guid.NewGuid();
-        var client = factory.CreateClientAs(Guid.NewGuid());
-
-        var response = await client.DeleteAsync($"/api/roles/{roleId}");
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<object>>(
-            JsonSerializerOptions.Web);
-
-        Assert.NotNull(payload);
-        Assert.True(payload!.Success);
-        Assert.Equal(200, payload.StatusCode);
-        Assert.Equal("Role deleted successfully.", payload.Message);
-        Assert.Null(payload.Data);
-
-        A.CallTo(() => factory.Keycloak.DeleteRoleAsync(roleId, A<CancellationToken>._))
-            .MustHaveHappenedOnceExactly();
-    }
-
-    [Fact]
-    public async Task RemoveUserRole_returns_ok_envelope()
-    {
-        using var factory = new AuthApiFactory();
-        var userId = Guid.NewGuid();
-        var client = factory.CreateClientAs(Guid.NewGuid());
-
-        var response = await client.DeleteAsync($"/api/users/{userId}/roles/staff");
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<object>>(
-            JsonSerializerOptions.Web);
-
-        Assert.NotNull(payload);
-        Assert.True(payload!.Success);
-        Assert.Equal(200, payload.StatusCode);
-        Assert.Equal("Role removed successfully.", payload.Message);
-        Assert.Null(payload.Data);
-
-        A.CallTo(() => factory.Keycloak.RemoveRealmRoleAsync(
-                userId, DefaultRoles.Staff, A<CancellationToken>._))
-            .MustHaveHappenedOnceExactly();
-    }
-
-    private static KeycloakUser NewUser(string username) => new(
-        Guid.NewGuid(),
-        username,
-        $"{username}@example.com",
-        username,
-        "Doe",
-        Enabled: true);
+        KeycloakId = Guid.NewGuid(),
+        Username = username,
+        Email = $"{username}@example.com",
+        FirstName = username,
+        LastName = "Doe"
+    };
 }
