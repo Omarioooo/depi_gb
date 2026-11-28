@@ -340,6 +340,255 @@ public class ApiEnvelopeTests
         Assert.StartsWith(expectedMessagePrefix, payload.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Register_with_staff_role_assigns_staff()
+    {
+        using var factory = new AuthApiFactory();
+        var keycloakId = Guid.NewGuid();
+        A.CallTo(() => factory.Keycloak.CreateUserAsync(
+                "new.user", "new@example.com", "Password_123!", A<CancellationToken>._))
+            .Returns(keycloakId);
+
+        var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/api/auth/register?role=staff", new
+        {
+            username = "new.user",
+            email = "new@example.com",
+            password = "Password_123!"
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        A.CallTo(() => factory.Keycloak.AssignRealmRoleAsync(
+                keycloakId, DefaultRoles.Staff, A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Theory]
+    [InlineData(DefaultRoles.Manager)]
+    [InlineData(DefaultRoles.SystemAdministrator)]
+    public async Task Register_with_privileged_role_returns_403_envelope(string role)
+    {
+        using var factory = new AuthApiFactory();
+        var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync($"/api/auth/register?role={role}", new
+        {
+            username = "new.user",
+            email = "new@example.com",
+            password = "Password_123!"
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<object>>(
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(payload);
+        Assert.False(payload!.Success);
+        Assert.Equal(403, payload.StatusCode);
+
+        A.CallTo(() => factory.Keycloak.CreateUserAsync(
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Register_with_unknown_role_returns_400_envelope()
+    {
+        using var factory = new AuthApiFactory();
+        var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/api/auth/register?role=owner", new
+        {
+            username = "new.user",
+            email = "new@example.com",
+            password = "Password_123!"
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<object>>(
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(payload);
+        Assert.False(payload!.Success);
+        Assert.Equal(400, payload.StatusCode);
+
+        A.CallTo(() => factory.Keycloak.CreateUserAsync(
+                A<string>._, A<string>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task UpdateUser_ignores_username_in_body_and_preserves_it()
+    {
+        using var factory = new AuthApiFactory();
+        var user = NewUser("jane");
+        await factory.SeedUserAsync(user);
+
+        var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
+
+        var response = await client.PutAsJsonAsync($"/api/admin/users/{user.Id}", new
+        {
+            username = "hacked",
+            email = "jane.updated@example.com",
+            firstName = "Janet",
+            lastName = "Smith"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<UserResponse>>(
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(payload);
+        Assert.True(payload!.Success);
+        Assert.Equal("jane", payload.Data!.Username);
+        Assert.Equal("jane.updated@example.com", payload.Data.Email);
+        Assert.Equal("Janet", payload.Data.FirstName);
+        Assert.Equal("Smith", payload.Data.LastName);
+
+        A.CallTo(() => factory.Keycloak.UpdateUserAsync(
+                user.KeycloakId, "jane.updated@example.com", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+
+        var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
+            $"/api/admin/users/{user.Id}",
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(stored);
+        Assert.Equal("jane", stored!.Data!.Username);
+        Assert.Equal("jane.updated@example.com", stored.Data.Email);
+    }
+
+    [Fact]
+    public async Task UpdateUser_with_invalid_email_returns_422()
+    {
+        using var factory = new AuthApiFactory();
+        var user = NewUser("jane");
+        await factory.SeedUserAsync(user);
+
+        var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
+
+        var response = await client.PutAsJsonAsync($"/api/admin/users/{user.Id}", new
+        {
+            email = "not-an-email"
+        });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+
+        A.CallTo(() => factory.Keycloak.UpdateUserAsync(
+                A<Guid>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+
+        var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
+            $"/api/admin/users/{user.Id}",
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(stored);
+        Assert.Equal("jane@example.com", stored!.Data!.Email);
+    }
+
+    [Fact]
+    public async Task UpdateUser_without_email_preserves_email_and_updates_names()
+    {
+        using var factory = new AuthApiFactory();
+        var user = NewUser("jane");
+        await factory.SeedUserAsync(user);
+
+        var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
+
+        var response = await client.PutAsJsonAsync($"/api/admin/users/{user.Id}", new
+        {
+            firstName = "Janet",
+            lastName = "Smith"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var payload = await response.Content.ReadFromJsonAsync<ApiResponse<UserResponse>>(
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(payload);
+        Assert.True(payload!.Success);
+        Assert.Equal("jane", payload.Data!.Username);
+        Assert.Equal("jane@example.com", payload.Data.Email);
+        Assert.Equal("Janet", payload.Data.FirstName);
+        Assert.Equal("Smith", payload.Data.LastName);
+
+        A.CallTo(() => factory.Keycloak.UpdateUserAsync(
+                A<Guid>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+
+        var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
+            $"/api/admin/users/{user.Id}",
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(stored);
+        Assert.Equal("jane@example.com", stored!.Data!.Email);
+        Assert.Equal("Janet", stored.Data.FirstName);
+    }
+
+    [Fact]
+    public async Task UpdateUser_with_null_email_preserves_email()
+    {
+        using var factory = new AuthApiFactory();
+        var user = NewUser("jane");
+        await factory.SeedUserAsync(user);
+
+        var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
+
+        var response = await client.PutAsJsonAsync($"/api/admin/users/{user.Id}", new
+        {
+            email = (string?)null,
+            firstName = "Janet"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
+            $"/api/admin/users/{user.Id}",
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(stored);
+        Assert.Equal("jane@example.com", stored!.Data!.Email);
+        Assert.Equal("Janet", stored.Data.FirstName);
+
+        A.CallTo(() => factory.Keycloak.UpdateUserAsync(
+                A<Guid>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task UpdateUser_with_empty_email_returns_422_and_preserves_email()
+    {
+        using var factory = new AuthApiFactory();
+        var user = NewUser("jane");
+        await factory.SeedUserAsync(user);
+
+        var client = factory.CreateClientAs(Guid.NewGuid(), DefaultRoles.SystemAdministrator);
+
+        var response = await client.PutAsJsonAsync($"/api/admin/users/{user.Id}", new
+        {
+            email = ""
+        });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+
+        A.CallTo(() => factory.Keycloak.UpdateUserAsync(
+                A<Guid>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+
+        var stored = await client.GetFromJsonAsync<ApiResponse<UserResponse>>(
+            $"/api/admin/users/{user.Id}",
+            JsonSerializerOptions.Web);
+
+        Assert.NotNull(stored);
+        Assert.Equal("jane@example.com", stored!.Data!.Email);
+    }
+
     private static User NewUser(string username) => new()
     {
         KeycloakId = Guid.NewGuid(),

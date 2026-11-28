@@ -11,20 +11,21 @@ namespace KeycloakAuthService.Tests.UnitTests;
 public class KeycloakServiceTests
 {
     [Fact]
-    public async Task UpdateUserAsync_preserves_first_name_last_name_and_other_fields()
+    public async Task UpdateUserAsync_preserves_username_and_other_fields()
     {
         var keycloakId = Guid.NewGuid();
         var handler = new RecordingKeycloakHandler(keycloakId);
         var service = CreateService(handler);
 
-        await service.UpdateUserAsync(keycloakId, "jane.doe", "jane.doe@example.com");
+        await service.UpdateUserAsync(keycloakId, "jane.doe@example.com");
 
         Assert.Equal(1, handler.GetRequests);
         Assert.Equal(1, handler.PutRequests);
 
         var body = Assert.IsType<JsonObject>(handler.PutBody);
 
-        Assert.Equal("jane.doe", body["username"]!.GetValue<string>());
+        // The username is never modified by an update.
+        Assert.Equal("old.username", body["username"]!.GetValue<string>());
         Assert.Equal("jane.doe@example.com", body["email"]!.GetValue<string>());
         Assert.True(body["emailVerified"]!.GetValue<bool>());
 
