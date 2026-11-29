@@ -1,0 +1,14 @@
+# Installed collections: recreate with
+#   ansible-galaxy collection install -r collections/requirements.yml
+collections/ansible_collections/
+
+# Local Ansible artifacts
+.ansible/
+*.retry
+ansible.log
+
+# Local Vault password files (never commit)
+.vault_pass
+.vault_pass.txt
+vault-password*
+*.vault-pass

@@ -1,0 +1,18 @@
+---
+- name: Verify PostgreSQL database connectivity
+  community.postgresql.postgresql_query:
+    login_host: "{{ postgres_host }}"
+    login_port: "{{ postgres_port }}"
+    login_user: "{{ item.owner }}"
+    login_password: "{{ item.password }}"
+    login_db: "{{ item.name }}"
+    query: "SELECT current_database(), current_user;"
+  loop: "{{ postgres_databases }}"
+  register: postgres_connectivity
+  changed_when: false
+  no_log: true
+
+- name: Display PostgreSQL connectivity results
+  ansible.builtin.debug:
+    msg: "Successfully connected to {{ item.item.name }} as {{ item.item.owner }}"
+  loop: "{{ postgres_connectivity.results }}"
