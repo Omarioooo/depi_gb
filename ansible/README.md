@@ -1,22 +1,14 @@
-# Ansible — PostgreSQL and Keycloak provisioning
+# Ansible — PostgreSQL provisioning
 
-This directory contains the Ansible automation for the services started by
-Docker Compose. It does not install PostgreSQL or Keycloak, change their
-containers, or start/restart services.
-
-The `postgres` role:
+This directory contains the Ansible automation for the PostgreSQL server started
+by Docker Compose. The `postgres` role:
 
 - creates one login role per application service;
 - creates one database per service, owned by that service role;
 - verifies that each service role can connect to its own database.
 
-The `keycloak` role:
-
-- creates or updates the `inventory-realm` realm;
-- creates the realm roles and the two application clients;
-- grants the admin API client its `realm-management` roles;
-- reads the generated client secrets and syncs the runtime Auth Service
-  settings into the untracked `.env`.
+It does not install PostgreSQL, change the container, or configure Keycloak.
+The `keycloak` role and playbook are empty placeholders for future work.
 
 ## Layout
 
@@ -36,20 +28,10 @@ ansible/
 │       └── group_vars/
 │           └── all.yml
 ├── playbooks/
-│   ├── keycloak.yml
+│   ├── keycloak.yml                 # placeholder
 │   └── postgres.yml
 ├── roles/
-│   ├── keycloak/
-│   │   ├── defaults/
-│   │   │   └── main.yml
-│   │   └── tasks/
-│   │       ├── main.yml
-│   │       ├── admin_tokens.yml
-│   │       ├── realms.yml
-│   │       ├── roles.yml
-│   │       ├── clients.yml
-│   │       ├── admin_client_roles.yml
-│   │       └── auth_env.yml
+│   ├── keycloak/                    # placeholder
 │   └── postgres/
 │       ├── defaults/
 │       │   └── main.yml
@@ -59,77 +41,34 @@ ansible/
 │           ├── databases.yml
 │           └── verify.yml
 └── vault/
-    ├── database.yml                 # encrypted; never commit a plaintext version
-    └── keycloak.yml                 # encrypted; never commit a plaintext version
+    └── database.yml                 # encrypted; never commit a plaintext version
 ```
 
 | Path | Purpose |
 | --- | --- |
 | `ansible.cfg` | Defaults for local runs; the default inventory is `inventory/development/inventory.ini`. |
-| `inventory/development/inventory.ini` | `database_servers` and `keycloak_servers` groups, both using `ansible_connection=local`. |
+| `inventory/development/inventory.ini` | `database_servers` group with `db_server` using `ansible_connection=local`. |
 | `inventory/development/group_vars/database_servers.yml` | Non-sensitive development connection settings (`postgres_host`, `postgres_port`, `postgres_admin_user`, `postgres_default_db`). |
 | `inventory/production/` | Empty scaffolding for a future production inventory. |
-| `playbooks/postgres.yml` | Runs the `postgres` role and loads the database Vault file. |
-| `playbooks/keycloak.yml` | Runs the `keycloak` role and loads the Keycloak Vault file. |
+| `playbooks/postgres.yml` | Runs the `postgres` role and loads the Vault file. |
 | `roles/postgres/defaults/main.yml` | Service database definitions (`postgres_databases`); overridable per environment. |
-| `roles/keycloak/defaults/main.yml` | Realm, client, audience, realm-role, and Auth Service sync settings. |
-| `collections/requirements.yml` | Pins `community.postgresql` 5.1.3 and `middleware_automation.keycloak` 3.0.0. |
+| `roles/postgres/tasks/` | Role tasks, imported in order: `users.yml`, `databases.yml`, `verify.yml`. |
+| `collections/requirements.yml` | Pins the `community.postgresql` collection to `5.1.3`. |
+| `vault/database.yml` | Encrypted per-service role passwords and the PostgreSQL admin password. |
 
 ## How variables are loaded
 
 1. `ansible.cfg` selects `inventory/development/inventory.ini`.
 2. Because `group_vars/` sits next to the inventory file, Ansible loads
    `inventory/development/group_vars/database_servers.yml` automatically.
-3. Each role loads `roles/<role>/defaults/main.yml` automatically.
-4. Each playbook loads its Vault file explicitly with `vars_files`, so secrets
-   stay outside `group_vars/`.
+3. The `postgres` role loads `roles/postgres/defaults/main.yml` automatically.
+4. `playbooks/postgres.yml` loads `../vault/database.yml` explicitly with
+   `vars_files`, so the Vault file stays outside `group_vars/`.
 
-## Keycloak provisioning values
-
-`roles/keycloak/defaults/main.yml` is the source of truth for the provisioned
-resources:
-
-| Variable | Value | Purpose |
-| --- | --- | --- |
-| `keycloak_url` | `http://localhost:8180` | Keycloak endpoint used by Ansible (the published Compose port). |
-| `admin_client_id` | `admin-cli` | Master-realm client used only to obtain the provisioning token. Never used by the application. |
-| `realm_name` | `inventory-realm` | Application realm. |
-| `app_client_id` | `inventory-client` | Regular application client (confidential, Direct Access Grants on). |
-| `app_admin_client_id` | `inventory-admin-client` | Admin API client (confidential, service accounts on). |
-| `app_audience` | `inventory-app` | Audience mapper attached to `inventory-client`. |
-| `keycloak_realm_roles` | `staff`, `system_administrator` | Realm roles created by the role. |
-| `keycloak_admin_client_realm_management_roles` | `view-users`, `manage-users`, `view-realm`, `manage-realm` | `realm-management` roles granted to the admin client. |
-
-The `keycloak` role does **not** generate or rotate the client secrets. It reads
-the secrets Keycloak already generated:
-
-- `keycloak_app_client_secret` for `inventory-client`;
-- `keycloak_admin_client_secret` for `inventory-admin-client`.
-
-Both reads are protected with `no_log: true` and the values are never printed.
-
-### Runtime Auth Service settings
-
-After the clients are created, `roles/keycloak/tasks/auth_env.yml` writes the
-client IDs and generated secrets to the untracked `.env` that Docker Compose
-interpolates:
-
-```text
-KEYCLOAK_REALM
-KEYCLOAK_AUDIENCE
-KEYCLOAK_CLIENT_ID
-KEYCLOAK_ADMIN_CLIENT_ID
-KEYCLOAK_CLIENT_SECRET
-KEYCLOAK_ADMIN_CLIENT_SECRET
-```
-
-The file is not tracked by Git. The secret writes are protected with
-`no_log: true`. To skip the sync, run with `-e keycloak_sync_auth_env=false`.
-To target a different file, set `keycloak_auth_env_file`.
-
-The role fails instead of creating the file when it is missing. Create it from
-`.env.example` first. For production, write the same values to the platform's
-secret store (for example a Kubernetes Secret) instead of a host file.
+`postgres_databases` in the role defaults holds the database name, owner, and
+the Vault variable that supplies each role's password. Override it in an
+inventory's `group_vars` when an environment uses different names, users, or
+Vault variables.
 
 ## Prerequisites
 
@@ -147,51 +86,41 @@ such as `python3 -m pip install "psycopg[binary]"` is an alternative.
 The driver runs on the Ansible controller (this machine). Do not modify the
 PostgreSQL container or image to add it.
 
-Keycloak must already be running and reachable at `keycloak_url`; the role does
-not install or start it.
-
 ## Vault
 
 `vault/database.yml` is encrypted and holds the PostgreSQL admin password used
-to provision roles and databases, plus the per-service role passwords.
-`vault/keycloak.yml` is encrypted and holds the Keycloak master-realm admin
-password used to obtain the provisioning token.
+to provision roles and databases, plus the per-service role passwords. The role
+tasks reference these variables:
 
-The roles reference these variables:
-
-- `vault_postgres_admin_password`
+- `vault_postgres_admin_password` (admin account used by `users.yml` and `databases.yml`)
 - `vault_auth_db_password`
 - `vault_product_db_password`
 - `vault_inventory_db_password`
 - `vault_keycloak_db_password`
-- `vault_keycloak_admin_password`
 
-Create or edit the files with:
+Create the file once (or edit it later):
 
 ```bash
 cd ansible
 ansible-vault create vault/database.yml
 ansible-vault edit vault/database.yml
-ansible-vault create vault/keycloak.yml
-ansible-vault edit vault/keycloak.yml
 ```
 
 Never commit a plaintext copy or a Vault password file. Do not print the
 decrypted contents.
 
-## Run the playbooks
+## Run the playbook
 
 From `ansible/`:
 
 ```bash
 ansible-playbook playbooks/postgres.yml --ask-vault-pass
-ansible-playbook playbooks/keycloak.yml --ask-vault-pass
 ```
 
 If you keep a Vault password file outside the repository, pass it explicitly:
 
 ```bash
-ansible-playbook playbooks/keycloak.yml \
+ansible-playbook playbooks/postgres.yml \
   --vault-password-file ~/.config/ansible/vault-pass
 ```
 
@@ -199,7 +128,7 @@ To use a different inventory later:
 
 ```bash
 ansible-playbook -i inventory/production/inventory.ini \
-  playbooks/keycloak.yml --ask-vault-pass
+  playbooks/postgres.yml --ask-vault-pass
 ```
 
 `ansible.cfg` is discovered from the current working directory, so run the
@@ -207,7 +136,7 @@ command from `ansible/`. From the repository root, use:
 
 ```bash
 ANSIBLE_CONFIG=ansible/ansible.cfg \
-  ansible-playbook ansible/playbooks/keycloak.yml --ask-vault-pass
+  ansible-playbook ansible/playbooks/postgres.yml --ask-vault-pass
 ```
 
 ## Validation
@@ -215,16 +144,14 @@ ANSIBLE_CONFIG=ansible/ansible.cfg \
 ```bash
 ansible-inventory -i inventory/development/inventory.ini --graph
 ansible-playbook playbooks/postgres.yml --syntax-check --ask-vault-pass
-ansible-playbook playbooks/keycloak.yml --syntax-check --ask-vault-pass
 
 # Roles and inventory can be linted without the Vault password.
 ansible-lint roles inventory
 
-# Linting the playbooks needs the Vault password because ansible-lint runs a
-# syntax check that loads the Vault files.
+# Linting the playbook needs the Vault password because ansible-lint runs a
+# syntax check that loads vault/database.yml.
 ANSIBLE_VAULT_PASSWORD_FILE=~/.config/ansible/vault-pass ansible-lint
 ```
 
-Both playbooks are idempotent: a second run against already-provisioned
-resources should report no changes and must not rotate the generated client
-secrets.
+The playbook is idempotent: a second run against an already-provisioned
+database should report no changes.
