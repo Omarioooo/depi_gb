@@ -1,0 +1,131 @@
+name: inventory
+
+services:
+  postgres:
+    image: postgres:19.0-alpine3.24
+    container_name: inventory-postgres
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT}:5432"
+    networks:
+      - data-network
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    restart: unless-stopped
+  
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: inventory-keycloak
+    command: ["start"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_DB: postgres
+      KC_DB_URL: "jdbc:postgresql://postgres:${POSTGRES_HOST_PORT}/${KEYCLOAK_DB_NAME}"
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_HOST_PORT}
+      KC_HTTP_ENABLED: "true"
+    ports:
+      - "${KEYCLOAK_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
+    depends_on:
+      postgres:
+        condition: service_started
+    restart: unless-stopped
+
+  # --- Services that cannot run yet --------
+  auth-service:
+    profiles: ["pending"]
+    build:
+      context: ./backend/services/KeycloakAuthService
+      dockerfile: Dockerfile
+    container_name: auth-service
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__AuthDb: "Host=postgres;Port=5432;Database=${AUTH_DB_NAME};Username=${AUTH_DB_USER};Password=${AUTH_DB_PASSWORD};Maximum Pool Size=20"
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__ClientId: ${KEYCLOAK_CLIENT_ID}
+      Keycloak__ClientSecret: ${KEYCLOAK_CLIENT_SECRET}
+      Keycloak__AdminClientId: ${KEYCLOAK_ADMIN_CLIENT_ID}
+      Keycloak__AdminClientSecret: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+    ports:
+      - "${AUTH_SERVICE_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
+    depends_on:
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  product:
+    profiles: ["pending"]
+    build:
+      context: ./backend/services/Product
+      dockerfile: Dockerfile
+    container_name: inventory-product-service
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Products: "Host=postgres;Port=5432;Database=${PRODUCT_DB_NAME};Username=${PRODUCT_DB_USER};Password=${PRODUCT_DB_PASSWORD};Maximum Pool Size=20"
+    ports:
+      - "${PRODUCT_SERVICE_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
+    depends_on:
+      postgres:
+        condition: service_started
+    restart: unless-stopped
+
+  inventory:
+    profiles: ["pending"]
+    build:
+      context: ./backend/services/Inventory
+      dockerfile: Dockerfile
+    container_name: inventory-service
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Inventory: "Host=postgres;Port=5432;Database=${INVENTORY_DB_NAME};Username=${INVENTORY_DB_USER};Password=${INVENTORY_DB_PASSWORD};Maximum Pool Size=20"
+    ports:
+      - "${INVENTORY_SERVICE_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
+    depends_on:
+      postgres:
+        condition: service_started
+    restart: unless-stopped
+
+  procurement:
+    profiles: ["pending"]
+    build:
+      context: ./backend/services/Procurement
+      dockerfile: Dockerfile
+    container_name: inventory-procurement-service
+    ports:
+      - "${PROCUREMENT_SERVICE_HOST_PORT}:8080"
+    networks:
+      - app-network
+      - data-network
+    restart: "no"
+
+volumes:
+  postgres-data: {}
+    
+networks:
+  app-network:
+    driver: bridge
+  data-network:
+    driver: bridge
