@@ -213,6 +213,12 @@ override.tf.json
 .ansible/
 ansible.log
 
+# Local Vault password files must never be committed.
+.vault_pass
+.vault_pass.txt
+vault-password*
+*.vault-pass
+
 # ---------------------------------------------------------------------------
 # Kubernetes and Helm
 # ---------------------------------------------------------------------------
