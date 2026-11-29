@@ -423,54 +423,37 @@ tokens.
 
 ## Ansible Infrastructure Automation
 
-The `ansible/` directory will hold the project's infrastructure automation.
-It is currently an empty project scaffold; playbooks, roles, variables, and
-inventory values will be added later.
+The `ansible/` directory contains the first Ansible integration: a read-only
+connectivity check against the PostgreSQL container started by Docker Compose.
+It does not provision or configure PostgreSQL.
 
 ```text
 ansible/
+├── ansible.cfg
 ├── inventory/
-│   ├── development/
-│   │   └── hosts.yml
-│   └── production/
-│       └── hosts.yml
-├── playbooks/
-│   ├── site.yml
-│   ├── postgres.yml
-│   └── keycloak.yml
-├── roles/
-│   ├── postgres/
-│   │   ├── tasks/
-│   │   ├── handlers/
-│   │   ├── defaults/
-│   │   ├── vars/
-│   │   ├── templates/
-│   │   └── files/
-│   └── keycloak/
-│       ├── tasks/
-│       ├── handlers/
-│       ├── defaults/
-│       ├── vars/
-│       ├── templates/
-│       └── files/
+│   └── development/
+│       └── inventory.ini
 ├── group_vars/
-│   ├── all.yml
-│   └── production.yml
-├── host_vars/
+│   └── database_servers.yml
+├── playbooks/
+│   └── postgres-connectivity.yml
 ├── collections/
 │   └── requirements.yml
-├── ansible.cfg
-└── README.md
+└── vault/
+    └── database.yml   # encrypted; never commit plaintext
 ```
 
-- `inventory/` — environment-specific host inventories (`development`, `production`).
-- `playbooks/` — top-level playbooks (`site.yml`, `postgres.yml`, `keycloak.yml`).
-- `roles/` — reusable roles (`postgres`, `keycloak`), each with the standard
-  `tasks`, `handlers`, `defaults`, `vars`, `templates`, and `files` directories.
-- `group_vars/` — variables shared by inventory groups (`all`, `production`).
-- `host_vars/` — per-host variable overrides (currently empty).
-- `collections/` — collection requirements (`requirements.yml`).
+- `ansible.cfg` — default development inventory and local-run defaults.
+- `inventory/development/inventory.ini` — `database_servers` group with
+  `db_server` using `ansible_connection=local`.
+- `group_vars/database_servers.yml` — non-sensitive PostgreSQL connection
+  settings.
+- `playbooks/postgres-connectivity.yml` — runs `SELECT version();` and prints
+  the result.
+- `collections/requirements.yml` — `community.postgresql` collection
+  requirement.
+- `vault/database.yml` — encrypted PostgreSQL password
+  (`vault_postgres_password`).
 
-This is currently an empty project scaffold. No Ansible code, tasks, inventory
-values, variables, or templates are implemented yet; the automation will be
-added later.
+See `ansible/README.md` for prerequisites, Vault setup, and the exact run
+command.
