@@ -420,7 +420,6 @@ tokens.
 - `backend/services/Inventory/Inventory.http` — Inventory request examples.
 
 
-# depi_gb
 
 ## Ansible Infrastructure Automation
 
