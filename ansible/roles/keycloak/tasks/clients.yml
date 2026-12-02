@@ -11,7 +11,6 @@
     public_client: false
     standard_flow_enabled: false
     direct_access_grants_enabled: true
-    state: present
     protocol_mappers:
       - name: inventory-app
         protocol: openid-connect
@@ -22,50 +21,6 @@
           id.token.claim: "false"
           userinfo.token.claim: "false"
           introspection.token.claim: "true"
-  no_log: true
-
-- name: Look up inventory user client
-  ansible.builtin.uri:
-    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId={{ app_client_id | urlencode }}"
-    method: GET
-    headers:
-      Authorization: "Bearer {{ keycloak_token }}"
-    status_code: 200
-  register: keycloak_app_client_lookup
-  no_log: true
-  when: not ansible_check_mode
-
-- name: Check inventory user client exists
-  ansible.builtin.assert:
-    that:
-      - keycloak_app_client_lookup.json | length == 1
-    fail_msg: "Could not find the inventory user client."
-    quiet: true
-  when: not ansible_check_mode
-
-- name: Get inventory user client secret
-  ansible.builtin.uri:
-    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ keycloak_app_client_lookup.json[0].id }}/client-secret"
-    method: GET
-    headers:
-      Authorization: "Bearer {{ keycloak_token }}"
-    status_code: 200
-  register: keycloak_app_client_secret_response
-  no_log: true
-  when: not ansible_check_mode
-
-- name: Store inventory user client secret
-  ansible.builtin.set_fact:
-    keycloak_app_client_secret: "{{ keycloak_app_client_secret_response.json.value | default('') }}"
-  no_log: true
-  when: not ansible_check_mode
-
-- name: Check inventory user client secret
-  ansible.builtin.fail:
-    msg: "Keycloak did not return the inventory user client secret."
-  when:
-    - not ansible_check_mode
-    - keycloak_app_client_secret | default('') | length == 0
 
 - name: Create inventory admin API client
   middleware_automation.keycloak.keycloak_client:
@@ -81,26 +36,46 @@
     direct_access_grants_enabled: false
     service_accounts_enabled: true
     state: present
-    default_client_scopes: "{{ keycloak_admin_client_default_scopes }}"
+  register: keycloak_admin_client_result
   no_log: true
 
-- name: Look up inventory admin client
+- name: Get admin client ID
+  ansible.builtin.set_fact:
+    keycloak_admin_client_id: "{{ keycloak_admin_client_result.end_state.id | default('') }}"
+    key_value: ""
+
+- name: Look up admin client ID if needed
   ansible.builtin.uri:
-    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId={{ app_admin_client_id | urlencode }}"
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients"
     method: GET
     headers:
       Authorization: "Bearer {{ keycloak_token }}"
+    query_string:
+      clientId: "{{ app_admin_client_id }}"
     status_code: 200
   register: keycloak_admin_client_lookup
   no_log: true
-  when: not ansible_check_mode
+  when:
+    - not ansible_check_mode
+    - keycloak_admin_client_id | length == 0
 
-- name: Store inventory admin client ID
+- name: Use client ID from lookup
   ansible.builtin.set_fact:
     keycloak_admin_client_id: "{{ keycloak_admin_client_lookup.json[0].id }}"
-  when: not ansible_check_mode
+    key_value: ""
+  when:
+    - not ansible_check_mode
+    - keycloak_admin_client_id | length == 0
+    - keycloak_admin_client_lookup.json | default([]) | length == 1
 
-- name: Get inventory admin client secret
+- name: Ensure admin client ID was found
+  ansible.builtin.fail:
+    msg: "Could not find the admin client ID."
+  when:
+    - not ansible_check_mode
+    - keycloak_admin_client_id | length == 0
+
+- name: Get generated admin client secret
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ keycloak_admin_client_id }}/client-secret"
     method: GET
@@ -111,8 +86,16 @@
   no_log: true
   when: not ansible_check_mode
 
-- name: Store inventory admin client secret
+- name: Store admin client secret
   ansible.builtin.set_fact:
     keycloak_admin_client_secret: "{{ keycloak_admin_client_secret_response.json.value | default('') }}"
+    key_value: ""
   no_log: true
   when: not ansible_check_mode
+
+- name: Ensure admin client secret was retrieved
+  ansible.builtin.fail:
+    msg: "Keycloak did not return the admin client secret."
+  when:
+    - not ansible_check_mode
+    - keycloak_admin_client_secret | default('') | length == 0
