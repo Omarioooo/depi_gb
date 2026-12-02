@@ -1,0 +1,736 @@
+# Copyright: (c) 2025, Andrew Klychkov (@Andersson007) <andrew.a.klychkov@gmail.com>
+# GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
+
+from __future__ import absolute_import, division, print_function
+
+__metaclass__ = type
+
+import pytest
+
+from ansible_collections.community.postgresql.plugins.modules import postgresql_alter_system
+from ansible_collections.community.postgresql.plugins.modules.postgresql_alter_system import (
+    build_value_class,
+    check_pg_version,
+    check_problematic_params,
+    convert_ret_vals,
+    normalize_bool_val,
+    param_is_guc_list_quote,
+    PgParam,
+    str_contains_float,
+    to_float,
+    to_int,
+    ValueBool,
+    ValueEnum,
+    ValueInt,
+    ValueMem,
+    ValueReal,
+    ValueString,
+    ValueTime,
+)
+
+
+@pytest.fixture(scope='function')
+def m_ansible_module():
+    """Return an object of dummy AnsibleModule class
+    that emulates some of its methods we need.
+    """
+    class DummyAnsibleModule():
+        def __init__(self):
+            self.err_msg = None
+            self.warn_msg = None
+
+        def fail_json(self, msg):
+            self.err_msg = msg
+
+        def warn(self, msg):
+            self.warn_msg = msg
+
+    return DummyAnsibleModule()
+
+
+@pytest.mark.parametrize('_input,expected', [
+    ('1', 1),
+    ('01', 1),
+]
+)
+def test_to_int(m_ansible_module, _input, expected):
+    assert to_int(m_ansible_module, _input) == expected
+
+
+@pytest.mark.parametrize('_input,err_msg', [
+    ('1.0', 'Value 1.0 cannot be converted to int'),
+    ('blah', 'Value blah cannot be converted to int'),
+]
+)
+def test_to_int_fail(m_ansible_module, _input, err_msg):
+    to_int(m_ansible_module, _input)
+    assert m_ansible_module.err_msg == err_msg
+
+
+@pytest.mark.parametrize('_input,expected', [
+    ('1', False),
+    ('100', False),
+    ('blah', False),
+    ('0.1', True),
+    ('1.1', True),
+    ('0.0000001', True),
+]
+)
+def test_str_contains_float(_input, expected):
+    assert str_contains_float(_input) == expected
+
+
+@pytest.mark.parametrize('_input,expected', [
+    (
+        {
+            "boot_val": "try",
+            "setting": "try",
+            "context": "sighup",
+            "enumvals": [
+                "off",
+                "on",
+                "try"
+            ],
+            "max_val": None,
+            "min_val": None,
+            "unit": None,
+            "vartype": "enum"
+        },
+        {
+            "boot_val": "try",
+            "setting": "try",
+            "context": "sighup",
+            "enumvals": [
+                "off",
+                "on",
+                "try"
+            ],
+            "max_val": None,
+            "min_val": None,
+            "unit": None,
+            "vartype": "enum"
+        },
+    ),
+    (
+        {
+            "boot_val": "test",
+            "setting": "test",
+            "context": "sighup",
+            "enumvals": None,
+            "max_val": None,
+            "min_val": None,
+            "unit": None,
+            "vartype": "string"
+        },
+        {
+            "boot_val": "test",
+            "setting": "test",
+            "context": "sighup",
+            "enumvals": None,
+            "max_val": None,
+            "min_val": None,
+            "unit": None,
+            "vartype": "string"
+        },
+    ),
+    (
+        {
+            "boot_val": "0",
+            "setting": "1",
+            "context": "sighup",
+            "enumvals": None,
+            "max_val": "100",
+            "min_val": "0",
+            "unit": None,
+            "vartype": "integer"
+        },
+        {
+            "boot_val": 0,
+            "setting": 1,
+            "context": "sighup",
+            "enumvals": None,
+            "max_val": 100,
+            "min_val": 0,
+            "unit": None,
+            "vartype": "integer"
+        },
+    ),
+    (
+        {
+            "boot_val": "0.1",
+            "setting": "0.1",
+            "context": "sighup",
+            "enumvals": None,
+            "max_val": "1",
+            "min_val": "0",
+            "unit": None,
+            "vartype": "real"
+        },
+        {
+            "boot_val": 0.1,
+            "setting": 0.1,
+            "context": "sighup",
+            "enumvals": None,
+            "max_val": 1,
+            "min_val": 0,
+            "unit": None,
+            "vartype": "real"
+        },
+    ),
+]
+)
+def test_convert_ret_vals(_input, expected):
+    assert convert_ret_vals(_input) == expected
+
+
+@pytest.mark.parametrize('_input,warn_msg', [
+    (130000, 'PostgreSQL version 140000 is supported, but 130000 is used. '
+             'Before filing a bug report, please run your task on a supported version of PostgreSQL.'),
+    (140000, None),
+    (150000, None),
+]
+)
+def test_check_pg_version(m_ansible_module, _input, warn_msg):
+    check_pg_version(m_ansible_module, _input)
+    assert m_ansible_module.warn_msg == warn_msg
+
+
+@pytest.mark.parametrize('param_input,value_input,err_msg', [
+    ('work_mem', '1024', None),
+    ('shared_preload_libraries', 'pg_stat_statements', None),
+    ('shared_preload_libraries', '', 'Due to a PostgreSQL bug in resetting shared_preload_libraries '
+                                     'with ALTER SYSTEM SET, setting it as an empty string '
+                                     'is not supported by the module to avoid crashes. '
+                                     'Use `value: _RESET` instead. '
+                                     'If you think the bug has been fixed, please let us know.'),
+]
+)
+def test_check_problematic_params(m_ansible_module, param_input, value_input, err_msg):
+    check_problematic_params(m_ansible_module, param_input, value_input)
+    assert m_ansible_module.err_msg == err_msg
+
+
+@pytest.mark.parametrize('_input,expected', [
+    ('blah', 'blah'),
+    ('', ''),
+    ('o', 'o'),
+    ('try', 'try'),
+    ('True', 'on'),
+    ('False', 'off'),
+    ('true', 'on'),
+    ('TRUE', 'on'),
+    ('t', 'on'),
+    ('yes', 'on'),
+    ('y', 'on'),
+    ('on', 'on'),
+    ('ON', 'on'),
+    ('1', 'on'),
+    ('false', 'off'),
+    ('f', 'off'),
+    ('no', 'off'),
+    ('n', 'off'),
+    ('off', 'off'),
+    ('of', 'off'),
+    ('OFF', 'off'),
+    ('0', 'off'),
+    # PostgreSQL rejects booleans with surrounding spaces
+    (' on', ' on'),
+    ('off ', 'off '),
+]
+)
+def test_normalize_bool_val(_input, expected):
+    assert normalize_bool_val(_input) == expected
+
+
+@pytest.mark.parametrize('param_name,value,unit,vartype,pg_ver,expected_class_type', [
+    ('negative_param', '-1', None, 'real', None, ValueInt),
+    ('negative_param', '-1', None, 'integer', None, ValueInt),
+    ('time_param', '1', 'min', 'integer', None, ValueTime),
+    ('time_param', '1', 's', 'real', None, ValueTime),
+    ('time_param', '0.5', 'ms', 'real', None, ValueTime),
+    ('time_param', '1', 'ms', 'whatever', None, ValueTime),
+    ('int_param', '1', 'B', 'integer', None, ValueMem),
+    ('int_param', '1', 'kB', 'integer', None, ValueMem),
+    ('int_param', '1', '8kB', 'integer', None, ValueMem),
+    ('int_param', '1', 'MB', 'integer', None, ValueMem),
+    ('int_param', '1', None, 'integer', None, ValueInt),
+    ('bool_param', 'on', None, 'bool', None, ValueBool),
+    ('real_param', '1', None, 'real', None, ValueReal),
+    ('string_param', 'value', None, 'string', 140000, ValueString),
+    ('enum_param', 'value', None, 'enum', None, ValueEnum),
+]
+)
+def test_build_value_class(m_ansible_module, param_name, value, unit, vartype, pg_ver, expected_class_type):
+    obj = build_value_class(m_ansible_module, param_name, value, unit, vartype, pg_ver)
+    assert isinstance(obj, expected_class_type)
+
+
+@pytest.mark.parametrize('value,expected_normalized', [
+    ('on', 'on'),
+    ('off', 'off'),
+    ('True', 'on'),
+    ('False', 'off'),
+]
+)
+def test_value_bool(m_ansible_module, value, expected_normalized):
+    obj = ValueBool(m_ansible_module, "param", value, None)
+    assert obj.normalized == expected_normalized
+
+
+@pytest.mark.parametrize('value,expected_normalized', [
+    ('try', 'try'),
+    ('WARNING', 'warning'),
+    ('Replica', 'replica'),
+    ('True', 'on'),
+    ('False', 'off'),
+    ('ON', 'on'),
+    # Boolean prefixes are not valid enum values: ALTER SYSTEM rejects them
+    ('t', 't'),
+    ('y', 'y'),
+    ('of', 'of'),
+    ('n', 'n'),
+]
+)
+def test_value_enum(m_ansible_module, value, expected_normalized):
+    obj = ValueEnum(m_ansible_module, "param", value, None)
+    assert obj.normalized == expected_normalized
+
+
+@pytest.mark.parametrize('value,expected_normalized', [
+    ('1', 1),
+    ('-1', -1),
+]
+)
+def test_value_int(m_ansible_module, value, expected_normalized):
+    obj = ValueInt(m_ansible_module, 'param', value, None)
+    assert obj.normalized == expected_normalized
+
+
+@pytest.mark.parametrize('value,expected_normalized', [
+    ('-1', -1),
+    ('2ms', 2),
+    ('20ms', 20),
+    ('0.025', 0.025),
+    ('1', 1),
+    ('1.0', 1),
+    ('1.50', 1.5),
+    ('0.00001', 0.00001),
+    ('1e-05', 0.00001),
+    ('1.79769e+308', 1.79769e+308),
+    ('0.123456789', 0.123457),
+]
+)
+def test_value_real(m_ansible_module, value, expected_normalized):
+    obj = ValueReal(m_ansible_module, 'param', value, None)
+    assert obj.normalized == expected_normalized
+
+
+@pytest.mark.parametrize('value,expected', [
+    ('1', 1.0),
+    ('1.5', 1.5),
+    ('1e-05', 0.00001),
+]
+)
+def test_to_float(m_ansible_module, value, expected):
+    assert to_float(m_ansible_module, value) == expected
+
+
+def test_to_float_fail(m_ansible_module):
+    to_float(m_ansible_module, 'blah')
+    assert m_ansible_module.err_msg == 'Value blah cannot be converted to float'
+
+
+# Whatever you pass, the class always returns a normalized value in bytes
+@pytest.mark.parametrize('value,default_unit,expected_normalized', [
+    ('1024', 'B', 1024),
+    ('1024B', 'B', 1024),
+    ('1kB', 'B', 1024),
+    ('1', 'kB', 1024),
+    ('1', '8kB', 8192),
+    ('1', 'MB', 1048576),
+    ('1MB', 'MB', 1048576),
+    ('1024MB', 'MB', 1073741824),
+    ('1MB', 'B', 1048576),
+    ('1MB', 'kB', 1048576),
+    ('1MB', '8kB', 1048576),
+    ('1GB', 'B', 1073741824),
+    ('1TB', 'MB', 1099511627776),
+]
+)
+def test_value_mem(m_ansible_module, value, default_unit, expected_normalized):
+    obj = ValueMem(m_ansible_module, 'param', value, default_unit, None)
+    assert obj.normalized == expected_normalized
+
+
+# Whatever you pass, the class always returns a normalized value in microseconds
+@pytest.mark.parametrize('value,default_unit,expected_normalized', [
+    ('1', 'us', 1),
+    ('1us', 'us', 1),
+    ('1', 'ms', 1000),
+    ('1ms', 'ms', 1000),
+    ('1s', 'ms', 1000000),
+    ('1min', 'ms', 60000000),
+    ('1h', 'ms', 3600000000),
+    ('1d', 'ms', 86400000000),
+    ('1', 's', 1000000),
+    ('1ms', 's', 1000),
+    ('1s', 's', 1000000),
+    ('1min', 's', 60000000),
+    ('1h', 's', 3600000000),
+    ('1d', 's', 86400000000),
+    ('1', 'min', 60000000),
+    ('1min', 'min', 60000000),
+    ('1ms', 'min', 1000),
+    ('1s', 'min', 1000000),
+    ('1h', 'min', 3600000000),
+    ('1d', 'min', 86400000000),
+]
+)
+def test_value_time(m_ansible_module, value, default_unit, expected_normalized):
+    obj = ValueTime(m_ansible_module, 'param', value, default_unit, None)
+    assert obj.normalized == expected_normalized
+
+
+# Time parameters of type real, such as vacuum_cost_delay, accept fractional values
+@pytest.mark.parametrize('value,default_unit,expected_normalized', [
+    ('0.5', 'ms', 500),
+    ('0.5ms', 'ms', 500),
+    ('500us', 'ms', 500),
+    ('2.5', 'ms', 2500),
+    ('2', 'ms', 2000),
+    ('1e-05', 'ms', 0.01),
+    ('0.0001234567', 'ms', 0.123457),
+    ('-1', 'ms', -1),
+]
+)
+def test_value_time_real(m_ansible_module, value, default_unit, expected_normalized):
+    obj = ValueTime(m_ansible_module, 'param', value, default_unit, None, is_real=True)
+    assert obj.normalized == pytest.approx(expected_normalized)
+
+
+def test_value_time_integer_rejects_fraction(m_ansible_module):
+    try:
+        ValueTime(m_ansible_module, 'param', '0.5', 'ms', None)
+    except Exception:
+        # The mocked fail_json does not exit, so the conversion goes on with None
+        pass
+    assert m_ansible_module.err_msg == 'Value 0.5 cannot be converted to int'
+
+
+@pytest.mark.parametrize('value', [
+    ('B'),
+    ('1PB'),
+    ('blah'),
+]
+)
+def test_value_mem_fail(m_ansible_module, value):
+    obj = None
+    try:
+        obj = ValueMem(m_ansible_module, 'param', value, 'does not matter', None)
+    except Exception:
+        if obj:  # To use it somehow to avoid tox errors in CI
+            pass
+        pass
+
+    assert 'invalid value for parameter' in m_ansible_module.err_msg
+
+
+@pytest.mark.parametrize('value', [
+    ('B'),
+    ('1PB'),
+    ('blah'),
+]
+)
+def test_value_time_fail(m_ansible_module, value):
+    obj = None
+    try:
+        obj = ValueTime(m_ansible_module, 'param', value, 'does not matter', None)
+    except Exception:
+        if obj:  # To use it somehow to avoid tox error in CI
+            pass
+        pass
+
+    assert 'invalid value for parameter' in m_ansible_module.err_msg
+
+
+@pytest.mark.parametrize('param_name,value,expected_normalized', [
+    ('local_preload_libraries', 'value1', 'value1'),
+    ('local_preload_libraries', 'value1,value2,value3', 'value1, value2, value3'),
+    ('local_preload_libraries', '"value1", "value2", "value3"', 'value1, value2, value3'),
+    ('search_path', 'value1', 'value1'),
+    ('search_path', 'value1,value2,value3', 'value1, value2, value3'),
+    ('search_path', '"value1", "value2", "value3"', 'value1, value2, value3'),
+    ('session_preload_libraries', 'value1', 'value1'),
+    ('session_preload_libraries', 'value1,value2,value3', 'value1, value2, value3'),
+    ('session_preload_libraries', '"value1", "value2", "value3"', 'value1, value2, value3'),
+    ('shared_preload_libraries', 'value1', 'value1'),
+    ('shared_preload_libraries', 'value1,value2,value3', 'value1, value2, value3'),
+    ('shared_preload_libraries', '"value1", "value2", "value3"', 'value1, value2, value3'),
+    ('temp_tablespaces', 'value1', 'value1'),
+    ('temp_tablespaces', 'value1,value2,value3', 'value1, value2, value3'),
+    ('temp_tablespaces', '"value1", "value2", "value3"', 'value1, value2, value3'),
+    ('unix_socket_directories', 'value1', 'value1'),
+    ('unix_socket_directories', 'value1,value2,value3', 'value1, value2, value3'),
+    ('unix_socket_directories', '"value1", "value2", "value3"', 'value1, value2, value3'),
+    ('output_plugin_libraries', 'value1,value2,value3', 'value1, value2, value3'),
+    ('output_plugin_libraries', '"value1", "value2", "value3"', 'value1, value2, value3'),
+    ('param', 'value', 'value'),
+]
+)
+def test_value_string(m_ansible_module, param_name, value, expected_normalized):
+    obj = ValueString(m_ansible_module, param_name, value, None, 140000)
+    assert obj.normalized == expected_normalized
+
+
+@pytest.mark.parametrize('pg_ver,name,expected', [
+    (140000, 'output_plugin_libraries', True),
+    (170000, 'output_plugin_libraries', True),
+    (180000, 'output_plugin_libraries', True),
+    (170000, 'oauth_validator_libraries', False),
+    (180000, 'oauth_validator_libraries', True),
+    (190000, 'oauth_validator_libraries', True),
+    (180000, 'search_path', True),
+    (180000, 'log_destination', False),
+]
+)
+def test_param_is_guc_list_quote(pg_ver, name, expected):
+    assert param_is_guc_list_quote(pg_ver, name) is expected
+
+
+@pytest.fixture
+def m_pg_cursor(mocker, monkeypatch):
+    cursor = mocker.MagicMock()
+    cursor.fetchall.return_value = [{
+        'setting': 'off', 'unit': None, 'context': 'user', 'vartype': 'string',
+        'pending_restart': False, 'source': 'default',
+    }]
+    monkeypatch.setattr(postgresql_alter_system, 'executed_queries', [])
+    return cursor
+
+
+@pytest.mark.parametrize('name,value,sql_name,sql_value,pg_ver', [
+    ('work_mem', '8192', '"work_mem"', "'8192'", 140000),
+    ('UPPERCASE', 'on', '"UPPERCASE"', "'on'", 140000),
+    ('TimeZone', 'Europe/Paris', '"TimeZone"', "'Europe/Paris'", 140000),
+    ('shared_preload_libraries', 'pg_stat_statements, pgcrypto',
+     '"shared_preload_libraries"', "'pg_stat_statements','pgcrypto'", 140000),
+    ('pg_stat_statements.track', 'all', '"pg_stat_statements"."track"', "'all'", 140000),
+    ('online_analyze.verbose', 'on', '"online_analyze"."verbose"', "'on'", 140000),
+    ('online_analyze.something', 'a, b', '"online_analyze"."something"', "'a','b'", 140000),
+    ('Custom.SUBSYSTEM.option', 'on', '"Custom"."SUBSYSTEM"."option"', "'on'", 140000),
+    ('online_analyze.verbose', 'on', '"online_analyze"."verbose"', 'on', 130000),
+])
+@pytest.mark.parametrize('check_mode', [False, True])
+def test_pg_param_set(m_ansible_module, m_pg_cursor, name, value, sql_name, sql_value, pg_ver, check_mode):
+    m_ansible_module.check_mode = check_mode
+    param = PgParam(m_ansible_module, m_pg_cursor, name, pg_ver)
+    # Metadata receives the logical name, without SQL quoting.
+    assert m_pg_cursor.execute.call_args[0][1] == (name,)
+    m_pg_cursor.reset_mock()
+
+    assert param.set(value) is True
+    queries = ['ALTER SYSTEM SET %s = %s' % (sql_name, sql_value), 'SELECT pg_reload_conf()']
+    assert postgresql_alter_system.executed_queries == queries
+    assert [call.args[0] for call in m_pg_cursor.execute.call_args_list] == ([] if check_mode else queries)
+
+
+@pytest.mark.parametrize('name,sql_name', [
+    ('work_mem', '"work_mem"'),
+    ('UPPERCASE', '"UPPERCASE"'),
+    ('TimeZone', '"TimeZone"'),
+    ('online_analyze.verbose', '"online_analyze"."verbose"'),
+    ('Custom.SUBSYSTEM.option', '"Custom"."SUBSYSTEM"."option"'),
+])
+@pytest.mark.parametrize('check_mode', [False, True])
+def test_pg_param_reset(m_ansible_module, m_pg_cursor, name, sql_name, check_mode):
+    m_ansible_module.check_mode = check_mode
+    param = PgParam(m_ansible_module, m_pg_cursor, name, 140000)
+    assert m_pg_cursor.execute.call_args[0][1] == (name,)
+    m_pg_cursor.reset_mock()
+
+    assert param.reset() is True
+    queries = ['ALTER SYSTEM RESET %s' % sql_name, 'SELECT pg_reload_conf()']
+    assert postgresql_alter_system.executed_queries == queries
+    assert [call.args[0] for call in m_pg_cursor.execute.call_args_list] == ([] if check_mode else queries)
+
+
+PENDING_ATTRS = {
+    'setting': '', 'unit': None, 'context': 'postmaster', 'vartype': 'string',
+    'pending_restart': True, 'source': 'default',
+}
+
+
+def test_pg_param_set_pending_restart_idempotent(m_ansible_module, m_pg_cursor):
+    # pg_settings shows the running value, pg_file_settings the pending one
+    m_pg_cursor.fetchall.side_effect = [
+        [dict(PENDING_ATTRS)],
+        [{'setting': 'pg_stat_statements, pgcrypto'}],
+    ]
+    param = PgParam(m_ansible_module, m_pg_cursor, 'shared_preload_libraries', 140000)
+    assert 'pg_file_settings' in m_pg_cursor.execute.call_args[0][0]
+    m_pg_cursor.reset_mock()
+
+    assert param.set('pg_stat_statements,pgcrypto') is False
+    assert postgresql_alter_system.executed_queries == []
+    m_pg_cursor.execute.assert_not_called()
+
+
+def test_pg_param_set_pending_restart_changed(m_ansible_module, m_pg_cursor):
+    m_pg_cursor.fetchall.side_effect = [
+        [dict(PENDING_ATTRS)],
+        [{'setting': 'pg_stat_statements'}],
+    ]
+    param = PgParam(m_ansible_module, m_pg_cursor, 'shared_preload_libraries', 140000)
+
+    assert param.set('pg_stat_statements,pgcrypto') is True
+
+
+def test_pg_param_set_pending_restart_no_access(m_ansible_module, m_pg_cursor):
+    # Without access to pg_file_settings, fall back to the running value
+    m_pg_cursor.fetchall.side_effect = [[dict(PENDING_ATTRS)], Exception('permission denied')]
+    param = PgParam(m_ansible_module, m_pg_cursor, 'shared_preload_libraries', 140000)
+
+    assert param.init_value.normalized == ''
+    assert param.set('pg_stat_statements') is True
+
+
+@pytest.mark.parametrize('check_mode', [False, True])
+def test_pg_param_set_idempotent(m_ansible_module, m_pg_cursor, check_mode):
+    m_ansible_module.check_mode = check_mode
+    m_pg_cursor.fetchall.return_value[0]['vartype'] = 'bool'
+    param = PgParam(m_ansible_module, m_pg_cursor, 'online_analyze.verbose', 140000)
+    m_pg_cursor.reset_mock()
+
+    assert param.set('False') is False
+    assert postgresql_alter_system.executed_queries == []
+    m_pg_cursor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize('name', [
+    'work mem',
+    'work%mem',
+    'custom..option',
+    'custom.subsystem.option',
+    '"online_analyze.verbose',
+])
+def test_pg_param_unknown_name_fails_before_alter_system(mocker, m_pg_cursor, name):
+    module = mocker.MagicMock()
+    module.fail_json.side_effect = ValueError
+    # Even syntactically valid names must be registered in pg_settings.
+    m_pg_cursor.fetchall.return_value = []
+
+    with pytest.raises(ValueError):
+        PgParam(module, m_pg_cursor, name, 140000)
+
+    module.fail_json.assert_called_once_with(msg='Parameter %s does not exist' % name)
+    m_pg_cursor.execute.assert_called_once_with(
+        'SELECT setting, unit, context, vartype, enumvals, '
+        'boot_val, min_val, max_val, pending_restart, source '
+        'FROM pg_catalog.pg_settings where name = %s', (name,))
+    assert postgresql_alter_system.executed_queries == []
+
+
+@pytest.mark.parametrize('name,logical_name,sql_name', [
+    ('online_analyze.verbose', 'online_analyze.verbose', '"online_analyze"."verbose"'),
+    ('"online_analyze.verbose"', 'online_analyze.verbose', '"online_analyze"."verbose"'),
+    ('"Select.From.MixedCase"', 'Select.From.MixedCase', '"Select"."From"."MixedCase"'),
+])
+@pytest.mark.parametrize('value', ['on', '_RESET'])
+@pytest.mark.parametrize('check_mode', [False, True])
+def test_main_quoted_and_unquoted_names(mocker, m_pg_cursor, name, logical_name, sql_name, value, check_mode):
+    module = mocker.MagicMock()
+    module.params = dict(param=name, value=value, session_role=None, trust_input=False)
+    module.check_mode = check_mode
+    mocker.patch.object(postgresql_alter_system, 'AnsibleModule', return_value=module)
+    mocker.patch.object(postgresql_alter_system, 'ensure_required_libs')
+    mocker.patch.object(postgresql_alter_system, 'get_conn_params', return_value={})
+    mocker.patch.object(postgresql_alter_system, 'pg_cursor_args', {})
+    connection = mocker.MagicMock()
+    connection.cursor.return_value = m_pg_cursor
+    mocker.patch.object(postgresql_alter_system, 'connect_to_db', return_value=(connection, None))
+    mocker.patch.object(postgresql_alter_system, 'get_server_version', return_value=140000)
+    check_input = mocker.spy(postgresql_alter_system, 'check_input')
+    m_pg_cursor.fetchall.return_value = [dict(
+        setting='off', unit=None, context='user', vartype='bool', enumvals=None,
+        boot_val='off', min_val=None, max_val=None, pending_restart=False, source='default',
+    )]
+
+    postgresql_alter_system.main()
+
+    metadata_calls = [call for call in m_pg_cursor.execute.call_args_list
+                      if call.args[0].startswith('SELECT setting')]
+    assert len(metadata_calls) == 2
+    assert all(call.args[1] == (logical_name,) for call in metadata_calls)
+    query = ('ALTER SYSTEM RESET %s' % sql_name if value == '_RESET'
+             else "ALTER SYSTEM SET %s = 'on'" % sql_name)
+    queries = [query, 'SELECT pg_reload_conf()']
+    assert postgresql_alter_system.executed_queries == queries
+    assert [call.args[0] for call in m_pg_cursor.execute.call_args_list
+            if call not in metadata_calls] == ([] if check_mode else queries)
+    check_input.assert_called_once_with(module, name, value, None)
+    module.exit_json.assert_called_once()
+    assert module.exit_json.call_args.kwargs['changed'] is True
+
+
+@pytest.mark.parametrize('name', ['shared_preload_libraries', '"shared_preload_libraries"'])
+def test_main_quoted_name_cannot_bypass_problematic_param_check(mocker, name):
+    module = mocker.MagicMock()
+    module.params = dict(param=name, value='', session_role=None, trust_input=True)
+    module.fail_json.side_effect = ValueError
+    mocker.patch.object(postgresql_alter_system, 'AnsibleModule', return_value=module)
+    ensure_libs = mocker.patch.object(postgresql_alter_system, 'ensure_required_libs', side_effect=AssertionError)
+
+    with pytest.raises(ValueError):
+        postgresql_alter_system.main()
+
+    module.fail_json.assert_called_once()
+    assert 'Use `value: _RESET` instead.' in module.fail_json.call_args.kwargs['msg']
+    ensure_libs.assert_not_called()
+
+
+# work_mem set to 64MB with ALTER ROLE ... SET for the role the module connects as
+SESSION_ATTRS = {
+    'setting': '65536', 'unit': 'kB', 'context': 'user', 'vartype': 'integer',
+    'boot_val': '4096', 'pending_restart': False, 'source': 'user',
+}
+
+
+@pytest.mark.parametrize('source', ['global', 'database', 'user', 'database user', 'client', 'session'])
+def test_pg_param_session_value_compares_with_file_value(m_ansible_module, m_pg_cursor, source):
+    m_pg_cursor.fetchall.side_effect = [
+        [dict(SESSION_ATTRS, source=source)],
+        [{'setting': '8MB'}],
+    ]
+    param = PgParam(m_ansible_module, m_pg_cursor, 'work_mem', 140000)
+    assert 'pg_file_settings' in m_pg_cursor.execute.call_args[0][0]
+
+    assert param.init_value.normalized == 8 * 1024 * 1024
+    assert param.set('64MB') is True
+    assert param.set('8MB') is False
+
+
+def test_pg_param_session_value_without_file_entry_uses_boot_val(m_ansible_module, m_pg_cursor):
+    m_pg_cursor.fetchall.side_effect = [[dict(SESSION_ATTRS)], []]
+    param = PgParam(m_ansible_module, m_pg_cursor, 'work_mem', 140000)
+
+    assert param.init_value.normalized == 4096 * 1024
+    assert param.set('64MB') is True
+
+
+def test_pg_param_session_value_no_access(m_ansible_module, m_pg_cursor):
+    # Without access to pg_file_settings, warn and use the session value
+    m_pg_cursor.fetchall.side_effect = [[dict(SESSION_ATTRS)], Exception('permission denied')]
+    param = PgParam(m_ansible_module, m_pg_cursor, 'work_mem', 140000)
+
+    assert 'source: user' in m_ansible_module.warn_msg
+    assert param.init_value.normalized == 65536 * 1024
+    assert param.set('64MB') is False
+
+
+@pytest.mark.parametrize('source', ['default', 'configuration file', 'command line'])
+def test_pg_param_server_value_does_not_read_file_settings(m_ansible_module, m_pg_cursor, source):
+    m_pg_cursor.fetchall.return_value = [dict(SESSION_ATTRS, source=source)]
+    PgParam(m_ansible_module, m_pg_cursor, 'work_mem', 140000)
+
+    m_pg_cursor.execute.assert_called_once()
+    assert m_ansible_module.warn_msg is None

@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Manage SBD
+  when: ha_cluster_sbd_enabled
+  block:
+    - name: Configure SBD watchdog
+      block:
+        - name: Configure and unload watchdog kernel modules from blocklist
+          block:
+            - name: Configure watchdog kernel module blocklist
+              ansible.builtin.lineinfile:
+                path: "/etc/modprobe.d/{{ module }}.conf"
+                create: true
+                mode: "0644"
+              # wokeignore:rule=blacklist
+                regexp: "^(options|blacklist) {{ module }}"
+              # wokeignore:rule=blacklist
+                line: "blacklist {{ module }}"
+                state: present
+              loop: "{{ __ha_cluster_local_node.sbd_watchdog_modules_blocklist | d([]) }}"
+              loop_control:
+                loop_var: module
+
+            - name: Unload watchdog kernel modules from blocklist
+              ansible.builtin.include_tasks:
+                file: "{{ role_path }}/tasks/shell_common/include_modprobe.yml"
+              vars:
+                __ha_cluster_modprobe_args:
+                  name: "{{ module }}"
+                  state: absent
+              loop: "{{ __ha_cluster_local_node.sbd_watchdog_modules_blocklist | d([]) }}"
+              loop_control:
+                loop_var: module
+
+        - name: Configure and load watchdog kernel module
+          block:
+            - name: Configure watchdog kernel modules
+              ansible.builtin.lineinfile:
+                path: "/etc/modules-load.d/{{ watchdog_module }}.conf"
+                create: true
+                mode: "0644"
+                regexp: "^{{ watchdog_module }}"
+                line: "{{ watchdog_module }}"
+                state: present
+              loop: "{{ __ha_cluster_local_node.sbd_watchdog_modules | d([]) }}"
+              loop_control:
+                loop_var: watchdog_module
+
+            - name: Load watchdog kernel modules
+              ansible.builtin.include_tasks:
+                file: "{{ role_path }}/tasks/shell_common/include_modprobe.yml"
+              vars:
+                __ha_cluster_modprobe_args:
+                  name: "{{ watchdog_module }}"
+                  state: present
+              loop: "{{ __ha_cluster_local_node.sbd_watchdog_modules | d([]) }}"
+              loop_control:
+                loop_var: watchdog_module
+
+    - name: Manage SBD devices
+    # Ideally, the block as a whole should run one node at a time. This does
+    # not seem to be possible with Ansible yet. Instead, we at least make the
+    # block's tasks run one by one. This way, we avoid possible issues caused
+    # by initializing one device from multiple host at the same time. Devices
+    # initialized before the role started will not be reinitialized. Devices
+    # not initialized before the role started will be initialized as many
+    # times as there are nodes. That, however, has no other side effect than
+    # suboptimal performance of the role.
+      throttle: 1
+      block:
+        - name: Probe SBD devices
+          ansible.builtin.command:
+            cmd: sbd -d {{ sbd_device | quote }} dump
+          loop: "{{ __ha_cluster_local_node.sbd_devices | d([]) }}"
+          loop_control:
+            loop_var: sbd_device
+          register: __ha_cluster_check_sbd_devices_result
+          changed_when: false
+        # return_code == 0 means the disk is initialized already
+        # return_code != 0 means the disk is not initialized yet
+          failed_when: false
+        # This command doesn't do any changes and so can safely be executed
+        # even in check_mode.
+          check_mode: false
+
+        - name: Initialize SBD devices
+          ansible.builtin.command:
+          # use --force to skip interactive confirmation
+            cmd: >
+              pcs
+              {% if
+                'pcs.yes-to-confirm-commands' in __ha_cluster_pcs_capabilities
+              %}
+                --yes
+              {% else %}
+                --force
+              {% endif %}
+              -- stonith sbd device setup
+              device={{ check_sbd_device_result.sbd_device | quote }}
+              {% for option in ha_cluster_sbd_options | d([]) %}
+                {% if option.name == 'watchdog-timeout' %}
+                  watchdog-timeout={{ option.value | quote }}
+                  msgwait-timeout={{ option.value * 2 }}
+                {% endif %}
+              {% endfor %}
+        # The initialization is done only if a device has not been
+        # initialized already. Therefore this task always makes a change.
+          changed_when: true
+          loop: "{{ __ha_cluster_check_sbd_devices_result.results }}"
+          loop_control:
+            loop_var: check_sbd_device_result
+          when: check_sbd_device_result.rc != 0
+
+    - name: Distribute SBD config
+      ansible.builtin.template:
+        src: templates/sbd
+        dest: /etc/sysconfig/sbd
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        options: "{{ ha_cluster_sbd_options | d([]) }}"
+        node_name: "{{ __ha_cluster_node_name }}"
+        node_watchdog: "{{ __ha_cluster_local_node.sbd_watchdog | d('/dev/watchdog') }}"
+        node_devices: "{{ __ha_cluster_local_node.sbd_devices | d([]) }}"
+      register: __ha_cluster_distribute_sbd_config
+
+    - name: Configure systemd timeout for SBD
+      vars:
+        __sbd_delay_start: "{{ ha_cluster_sbd_options | selectattr('name', 'match', '^delay-start$') | map(attribute='value') | list }}"
+      when:
+        - __sbd_delay_start | length > 0
+        - __sbd_delay_start | first | int > 0
+      block:
+        - name: Ensure /etc/systemd/system/sbd.service.d directory exists
+          ansible.builtin.file:
+            path: /etc/systemd/system/sbd.service.d
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Override start timeout for SBD
+          ansible.builtin.template:
+            src: templates/override-timeout.conf
+            dest: /etc/systemd/system/sbd.service.d/override-timeout.conf
+            owner: root
+            group: root
+            mode: "0644"
+          vars:
+          # Make sure the timeout is at least the default 90 seconds.
+          # The intent is to make the timeout longer if needed, not shorter.
+          # yamllint disable rule:line-length
+            timeout_value: "{{ [90, (__sbd_delay_start | first | float * 1.2) | round(0, 'ceil') | int] | max }}"
+          # yamllint enable rule:line-length
+
+        - name: Reload systemd service files
+          ansible.builtin.systemd:
+            daemon_reload: true
+
+- name: Get services status - detect pacemaker
+  ansible.builtin.service_facts: null
+  no_log: "{{ ansible_verbosity < 2 }}"
+
+- name: Set stonith-watchdog-timeout cluster property
+  vars:
+    pacemaker_running: "{{ ansible_facts.services['pacemaker.service']['state'] | d('') == 'running' }}"
+  block:
+    - name: Set stonith-watchdog-timeout cluster property in CIB
+    # Original name of the cluster property is 'stonith-watchdog-timeout'. In
+    # pacemaker feature set 3.20.5 (at the time of writing this comment it
+    # hasn't been released in any pacemaker version yet), it was renamed to
+    # 'fencing-watchdog-timeout', while the original property is still kept
+    # as deprecated.
+    #
+    # Setting both properties is safe:
+    # - old pacemaker ignores the new property, no issues are caused by
+    #   setting it
+    # - new pacemaker ignores the old property (if the new one is set), no
+    #   issues are caused by setting it
+    # - both properties are set to the same value for the new pacemaker
+    #   preventing inconsistencies
+      ansible.builtin.command:
+        cmd: >
+          pcs --force
+          {{
+            pacemaker_running | ternary('', '-f /var/lib/pacemaker/cib/cib.xml')
+          }}
+          -- property set
+          fencing-watchdog-timeout={{
+            ha_cluster_sbd_enabled | ternary('', '0') }}
+          stonith-watchdog-timeout={{
+            ha_cluster_sbd_enabled | ternary('', '0') }}
+      changed_when: true
+
+  # In case cib.xml just got created by the task above, fix its permissions.
+    - name: Correct cib.xml ownership
+      ansible.builtin.file:
+        path: /var/lib/pacemaker/cib/cib.xml
+        state: file
+        owner: hacluster
+        group: haclient
+        mode: "0600"
+      when:
+        - not pacemaker_running
+
+  # In case of modifying cib.xml file, delete its (now unmatching) signature
+  # so that pacemaker accepts the new cib.xml content.
+    - name: Clean cib.xml.sig
+      ansible.builtin.file:
+        path: /var/lib/pacemaker/cib/cib.xml.sig
+        state: absent
+      when:
+        - not pacemaker_running

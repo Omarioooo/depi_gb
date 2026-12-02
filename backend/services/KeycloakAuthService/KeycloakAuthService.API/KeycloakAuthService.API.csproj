@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>keycloak-auth-service-6f0c5a1e-3d1b-4c9a-9a0e-2b7f4c8d5e21</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

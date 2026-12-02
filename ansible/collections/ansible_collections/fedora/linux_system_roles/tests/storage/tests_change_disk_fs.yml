@@ -1,0 +1,73 @@
+---
+- name: Test change disk fs
+  hosts: all
+  become: true
+  vars:
+    storage_safe_mode: false
+    mount_location: '/opt/test'
+    volume_size: '5g'
+    __storage_min_size: "{{ volume_size }}"
+    __storage_max_return: 1
+  tasks:
+    - name: Prep storage role and discover unused disks
+      ansible.builtin.include_tasks: tasks/setup.yml
+
+  # NOTE: This must be a fact (not a lazily evaluated play var) because
+  # it is referenced by tasks that run after "Clear facts", by which
+  # point the role's own argument spec validation (which runs before
+  # ansible_facts is regathered) would otherwise fail trying to
+  # template this value.
+    - name: Determine file system type to change to
+      ansible.builtin.set_fact:
+        fs_type_after: "{{ 'ext3' if (ansible_facts['distribution'] == 'RedHat' and ansible_facts['distribution_major_version'] == '6') else 'ext4' }}"
+
+    - name: Create a disk device with the default file system type
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_volumes:
+          - name: test1
+            type: disk
+            mount_point: "{{ mount_location }}"
+            disks: "{{ unused_disks }}"
+
+    - name: Verify role results
+      include_tasks: verify-role-results.yml
+
+    - name: Change the disk device file system type to {{ fs_type_after }}
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_volumes:
+          - name: test1
+            type: disk
+            mount_point: "{{ mount_location }}"
+            fs_type: "{{ fs_type_after }}"
+            disks: "{{ unused_disks }}"
+
+    - name: Verify role results - 2
+      include_tasks: verify-role-results.yml
+
+    - name: Repeat the previous invocation to verify idempotence
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_volumes:
+          - name: test1
+            type: disk
+            mount_point: "{{ mount_location }}"
+            fs_type: "{{ fs_type_after }}"
+            disks: "{{ unused_disks }}"
+
+    - name: Verify role results - 3
+      include_tasks: verify-role-results.yml
+
+    - name: Clean up
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_volumes:
+          - name: test1
+            type: disk
+            disks: "{{ unused_disks }}"
+            mount_point: "{{ mount_location }}"
+            state: absent
+
+    - name: Verify role results - 4
+      include_tasks: verify-role-results.yml

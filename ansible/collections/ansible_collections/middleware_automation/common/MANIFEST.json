@@ -1,0 +1,42 @@
+{
+ "collection_info": {
+  "namespace": "middleware_automation",
+  "name": "common",
+  "version": "1.2.6",
+  "authors": [
+   "Andrew Block <ablock@redhat.com>",
+   "Guido Grazioli <ggraziol@redhat.com>",
+   "Ranabir Chakraborty <ranabir@ibm.com>"
+  ],
+  "readme": "README.md",
+  "tags": [
+   "utilities",
+   "products",
+   "download",
+   "search",
+   "tools",
+   "runtimes",
+   "middleware",
+   "a4mw"
+  ],
+  "description": "Common utilities to support Ansible Middleware automation.",
+  "license": [],
+  "license_file": "LICENSE",
+  "dependencies": {
+   "fedora.linux_system_roles": "*",
+   "ansible.posix": ">=1.4.0"
+  },
+  "repository": "https://github.com/ansible-middleware/common",
+  "documentation": "https://ansible-middleware.github.io/common",
+  "homepage": "https://github.com/ansible-middleware/common",
+  "issues": "https://github.com/ansible-middleware/common/issues"
+ },
+ "file_manifest_file": {
+  "name": "FILES.json",
+  "ftype": "file",
+  "chksum_type": "sha256",
+  "chksum_sha256": "75d795428fdee60b9458f6cf1d37139ad05262d0b28d9a3f78297ef16df6bb09",
+  "format": 1
+ },
+ "format": 1
+}

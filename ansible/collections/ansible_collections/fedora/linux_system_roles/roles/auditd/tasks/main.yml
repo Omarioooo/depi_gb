@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Set platform/version specific variables
+  ansible.builtin.include_tasks: set_vars.yml
+
+# Role parameter validation might depend on facts set in set_vars.yml
+# e.g. if some parameters are only valid on certain platforms or versions
+- name: Validate role parameters
+  ansible.builtin.include_tasks: assert_role_vars.yml
+
+- name: Fail when auditing is disabled in the kernel
+  ansible.builtin.fail:
+    msg: >-
+      Auditing is disabled in the kernel. Set auditd_kernel_enable: true and
+      auditd_reboot_ok: true if you want the auditd role to enable auditing.
+  when:
+    - not auditd_kernel_enable | bool
+    - ansible_facts['proc_cmdline']['audit'] | default('') | string | lower in ['0', 'off']
+
+- name: Enable auditing in the currently booted kernel
+  ansible.builtin.include_tasks: kernel_enable.yml
+  when: auditd_kernel_enable | bool
+
+- name: Install audit packages
+  ansible.builtin.package:
+    name: "{{ __auditd_packages }}"
+    state: present
+    use: "{{ (__auditd_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+  register: __auditd_package_result
+
+# A staged install reports ok on re-runs, so ask rpm (by provides) if it is live.
+- name: Check whether the packages are live on a transactional update system
+  ansible.builtin.command: # noqa command-instead-of-module
+    argv: "{{ ['rpm', '-q', '--whatprovides'] + __auditd_packages }}"
+  register: __auditd_packages_live
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: __auditd_is_transactional
+
+- name: Handle reboot for transactional update systems
+  when:
+    - __auditd_is_transactional
+    - __auditd_package_result is changed or (__auditd_packages_live.rc | d(0)) != 0
+  block:
+    - name: Notify user that reboot is needed to apply changes
+      ansible.builtin.debug:
+        msg: >
+          Reboot required to apply changes due to transactional updates.
+
+    - name: Reboot transactional update systems
+      ansible.builtin.reboot:
+        msg: Rebooting the system to apply transactional update changes.
+      when:
+        - auditd_transactional_update_reboot_ok is not none
+        - auditd_transactional_update_reboot_ok | bool
+
+    - name: Fail if reboot is needed and not set
+      ansible.builtin.fail:
+        msg: >
+          Reboot is required but not allowed. Please set 'auditd_transactional_update_reboot_ok' to proceed.
+      when:
+        - auditd_transactional_update_reboot_ok is none
+
+- name: Get package info
+  ansible.builtin.package_facts: null
+  no_log: "{{ ansible_verbosity | int < 2 }}"
+
+- name: Set auditd_version
+  ansible.builtin.set_fact:
+    auditd_version: "{{ ansible_facts['packages']['audit'][0].version }}"
+
+- name: Capture auditctl settings
+  ansible.builtin.command: auditctl -s
+  changed_when: false
+  register: auditd_auditctl_settings_previous
+
+- name: Deploy auditd configuration
+  ansible.builtin.template:
+    src: auditd.conf.j2
+    dest: "{{ __auditd_config_directory }}/{{ __auditd_config_file }}"
+    mode: "0640"
+  notify: Restart auditd
+
+- name: Ensure rules.d directory exists
+  ansible.builtin.file:
+    path: "{{ __auditd_rules_file | dirname }}"
+    state: directory
+    mode: "0750"
+
+- name: Manage audit rules
+  ansible.builtin.include_tasks: manage_rules.yml
+  when: auditd_manage_rules | bool
+
+- name: Handle loginuid immutable and optional reboot
+  ansible.builtin.include_tasks: loginuid_immutable.yml
+
+- name: Start and enable auditd service
+  ansible.builtin.service:
+    name: "{{ __auditd_service }}"
+    state: started
+    enabled: true
+  when: auditd_start_service | bool
+
+- name: Record role success fingerprint
+  fedora.linux_system_roles.sr_fingerprint:
+    status: success
+    role_name: auditd
+    role_path: "{{ role_path }}"
+    ansible_play_hosts_all: "{{ ansible_play_hosts_all }}"
+    distribution: "{{ ansible_facts['distribution'] }}"
+    distribution_version: "{{ ansible_facts['distribution_version'] }}"
+    write_log_file: "{{ __auditd_write_log_file }}"
