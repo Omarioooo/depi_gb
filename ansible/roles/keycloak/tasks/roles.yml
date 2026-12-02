@@ -1,0 +1,9 @@
+---
+- name: Create or update the managed realm roles
+  middleware_automation.keycloak.keycloak_role:
+    auth_keycloak_url: "{{ keycloak_url }}"
+    token: "{{ keycloak_token }}"
+    realm: "{{ realm_name }}"
+    name: "{{ item }}"
+    state: present
+  loop: "{{ keycloak_realm_roles }}"
