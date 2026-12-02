@@ -11,7 +11,7 @@
       password: "{{ vault_keycloak_admin_password }}"
     status_code: 200
   register: token_response
-  no_log: false
+  no_log: true
 
 - name: Verify Keycloak returned a valid access token
   ansible.builtin.assert:

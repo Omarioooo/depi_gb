@@ -21,6 +21,52 @@
           id.token.claim: "false"
           userinfo.token.claim: "false"
           introspection.token.claim: "true"
+  no_log: true
+
+- name: Look up the inventory user client
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    query_string:
+      clientId: "{{ app_client_id }}"
+    status_code: 200
+  register: keycloak_app_client_lookup
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Ensure the inventory user client was found
+  ansible.builtin.assert:
+    that:
+      - keycloak_app_client_lookup.json | length == 1
+    fail_msg: "Could not find the inventory user client."
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Get generated inventory user client secret
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ keycloak_app_client_lookup.json[0].id }}/client-secret"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: keycloak_app_client_secret_response
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Store inventory user client secret
+  ansible.builtin.set_fact:
+    keycloak_app_client_secret: "{{ keycloak_app_client_secret_response.json.value | default('') }}"
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Ensure inventory user client secret was retrieved
+  ansible.builtin.fail:
+    msg: "Keycloak did not return the inventory user client secret."
+  when:
+    - not ansible_check_mode
+    - keycloak_app_client_secret | default('') | length == 0
 
 - name: Create inventory admin API client
   middleware_automation.keycloak.keycloak_client:

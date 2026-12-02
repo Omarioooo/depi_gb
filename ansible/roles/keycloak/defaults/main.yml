@@ -12,7 +12,8 @@ realm_display_name: Inventory  # noqa: var-naming[no-role-prefix]
 # No password policy is configured in inventory-realm.
 realm_password_policy: ""  # noqa: var-naming[no-role-prefix]
 
-# Clients configuration
+# Clients configuration. The client tasks never pass `secret`, so reruns keep
+# the secret Keycloak generated instead of rotating it.
 app_admin_client_id: inventory-admin-client  # noqa: var-naming[no-role-prefix]
 app_client_id: "inventory-client"  # noqa: var-naming[no-role-prefix]
 
@@ -30,3 +31,9 @@ keycloak_admin_client_realm_management_roles:
   - manage-users
   - view-realm
   - manage-realm
+
+# Runtime Auth Service settings. After provisioning, the generated client IDs
+# and secrets are written to the untracked .env that Docker Compose reads.
+# Set keycloak_sync_auth_env to false to skip writing them.
+keycloak_auth_env_file: "{{ playbook_dir }}/../../.env"
+keycloak_sync_auth_env: true
