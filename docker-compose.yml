@@ -101,5 +101,116 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  # Product and Inventory use PostgreSQL (as file-structure.md specifies); Keycloak and the
+  # auth service stay on SQL Server above.
+  postgres:
+    image: postgres:17
+    container_name: inventory-postgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "${POSTGRES_HOST_PORT:?set POSTGRES_HOST_PORT in .env}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: inventory-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set RABBITMQ_USER in .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+    ports:
+      - "${RABBITMQ_MANAGEMENT_HOST_PORT:?set RABBITMQ_MANAGEMENT_HOST_PORT in .env}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+
+  # Product and Inventory publish no host port: they are reachable only through the gateway.
+  product-service:
+    build:
+      context: ./backend
+      dockerfile: services/Product/Dockerfile
+    container_name: inventory-product-service
+    environment:
+      ConnectionStrings__Products: "Host=postgres;Database=product_db;Username=postgres;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
+      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  inventory-service:
+    build:
+      context: ./backend
+      dockerfile: services/Inventory/Dockerfile
+    container_name: inventory-inventory-service
+    environment:
+      ConnectionStrings__Inventory: "Host=postgres;Database=inventory_db;Username=postgres;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      Services__Product: http://product-service:8080
+      RabbitMq__Host: rabbitmq
+      RabbitMq__User: ${RABBITMQ_USER:?set RABBITMQ_USER in .env}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
+      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      product-service:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: ./backend
+      dockerfile: gateway/DepiGb.Gateway/Dockerfile
+    container_name: inventory-gateway
+    environment:
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
+      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+      ReverseProxy__Clusters__auth__Destinations__d1__Address: http://auth-service:8080/
+      ReverseProxy__Clusters__product__Destinations__d1__Address: http://product-service:8080/
+      ReverseProxy__Clusters__inventory__Destinations__d1__Address: http://inventory-service:8080/
+    ports:
+      - "${GATEWAY_HOST_PORT:?set GATEWAY_HOST_PORT in .env}:8080"
+    depends_on:
+      - auth-service
+      - product-service
+      - inventory-service
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: inventory-frontend
+    ports:
+      - "${FRONTEND_HOST_PORT:?set FRONTEND_HOST_PORT in .env}:8080"
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
 volumes:
   sqlserver-data:
+  postgres-data:

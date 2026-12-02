@@ -8,6 +8,7 @@ public sealed class CreateProductService(ProductDbContext db)
 {
     public async Task<(ProductItem? Product, bool DuplicateSku)> ExecuteAsync(
         CreateProductRequest request,
+        string? actor,
         CancellationToken cancellationToken)
     {
         var sku = request.Sku.Trim();
@@ -20,7 +21,9 @@ public sealed class CreateProductService(ProductDbContext db)
             Name = request.Name.Trim(),
             Category = request.Category.Trim(),
             UnitOfMeasure = request.UnitOfMeasure.Trim(),
-            Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim()
+            Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
+            CreatedBy = actor,
+            UpdatedBy = actor
         };
 
         db.Products.Add(product);
