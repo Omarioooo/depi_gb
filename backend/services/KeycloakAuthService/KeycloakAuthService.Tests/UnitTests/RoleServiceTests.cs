@@ -4,19 +4,17 @@ using KeycloakAuthService.Application.DTOs;
 using KeycloakAuthService.Application.Interfaces;
 using KeycloakAuthService.Application.Models;
 using KeycloakAuthService.Application.Services;
-using KeycloakAuthService.Domain.Entities;
 
 namespace KeycloakAuthService.Tests.UnitTests;
 
 public class RoleServiceTests
 {
     private readonly IKeycloakService _keycloak = A.Fake<IKeycloakService>();
-    private readonly IUserRepository _users = A.Fake<IUserRepository>();
     private readonly RoleService _service;
 
     public RoleServiceTests()
     {
-        _service = new RoleService(_keycloak, _users);
+        _service = new RoleService(_keycloak);
     }
 
     [Fact]
@@ -75,64 +73,38 @@ public class RoleServiceTests
     }
 
     [Fact]
-    public async Task AssignAsync_assigns_the_role_to_the_users_keycloak_id()
+    public async Task AssignAsync_assigns_the_role_to_the_given_keycloak_id()
     {
-        var user = NewUser();
-        A.CallTo(() => _users.GetByIdAsync(user.Id, A<CancellationToken>._)).Returns(user);
+        var keycloakId = Guid.NewGuid();
 
-        await _service.AssignAsync(user.Id, "Manager");
+        await _service.AssignAsync(keycloakId, "Manager");
 
         A.CallTo(() => _keycloak.AssignRealmRoleAsync(
-                user.KeycloakId, "Manager", A<CancellationToken>._))
+                keycloakId, "Manager", A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
 
     [Fact]
-    public async Task AssignAsync_throws_not_found_when_local_user_is_missing()
+    public async Task RemoveAsync_removes_the_role_from_the_given_keycloak_id()
     {
-        A.CallTo(() => _users.GetByIdAsync(A<Guid>._, A<CancellationToken>._))
-            .Returns((User?)null);
+        var keycloakId = Guid.NewGuid();
 
-        await Assert.ThrowsAsync<NotFoundException>(
-            () => _service.AssignAsync(Guid.NewGuid(), "Manager"));
-
-        A.CallTo(() => _keycloak.AssignRealmRoleAsync(
-                A<Guid>._, A<string>._, A<CancellationToken>._))
-            .MustNotHaveHappened();
-    }
-
-    [Fact]
-    public async Task RemoveAsync_removes_the_role_from_the_users_keycloak_id()
-    {
-        var user = NewUser();
-        A.CallTo(() => _users.GetByIdAsync(user.Id, A<CancellationToken>._)).Returns(user);
-
-        await _service.RemoveAsync(user.Id, "Manager");
+        await _service.RemoveAsync(keycloakId, "Manager");
 
         A.CallTo(() => _keycloak.RemoveRealmRoleAsync(
-                user.KeycloakId, "Manager", A<CancellationToken>._))
+                keycloakId, "Manager", A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
 
     [Fact]
     public async Task GetUserRolesAsync_returns_the_keycloak_realm_roles()
     {
-        var user = NewUser();
-        A.CallTo(() => _users.GetByIdAsync(user.Id, A<CancellationToken>._)).Returns(user);
-        A.CallTo(() => _keycloak.GetUserRolesAsync(user.KeycloakId, A<CancellationToken>._))
+        var keycloakId = Guid.NewGuid();
+        A.CallTo(() => _keycloak.GetUserRolesAsync(keycloakId, A<CancellationToken>._))
             .Returns(new List<string> { "Staff" });
 
-        var result = await _service.GetUserRolesAsync(user.Id);
+        var result = await _service.GetUserRolesAsync(keycloakId);
 
         Assert.Equal(new[] { "Staff" }, result);
     }
-
-    private static User NewUser() => new()
-    {
-        KeycloakId = Guid.NewGuid(),
-        Username = "jane",
-        Email = "jane@example.com",
-        FirstName = "Jane",
-        LastName = "Doe"
-    };
 }

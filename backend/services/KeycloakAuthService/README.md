@@ -14,7 +14,7 @@ are postponed.
 
 - [What this service does](#what-this-service-does)
 - [Project structure](#project-structure)
-- [Databases](#databases)
+- [Data ownership](#data-ownership)
 - [Authentication and headers](#authentication-and-headers)
 - [Response envelope and error model](#response-envelope-and-error-model)
 - [Complete endpoint reference](#complete-endpoint-reference)
@@ -27,14 +27,13 @@ are postponed.
 - [Configuration](#configuration)
 - [Keycloak provisioning](#keycloak-provisioning)
 - [Run with Docker Compose](#run-with-docker-compose)
-- [Migrations](#migrations)
 - [Run locally without Docker](#run-locally-without-docker)
 - [Build and test](#build-and-test)
 - [Design notes and limitations](#design-notes-and-limitations)
 
 ## What this service does
 
-- Registers users in Keycloak and stores a linked local profile (`KeycloakId`).
+- Registers users in Keycloak.
 - Logs users in, refreshes tokens and logs users out through Keycloak.
 - Returns the current user's profile and roles (`/api/auth/me`).
 - Changes the current user's password.
@@ -49,9 +48,9 @@ Keycloak is the source of truth for both.
 
 ```text
 KeycloakAuthService/
-├── KeycloakAuthService.Domain/          User entity, DefaultRoles constants
+├── KeycloakAuthService.Domain/          DefaultRoles constants
 ├── KeycloakAuthService.Application/     DTOs, interfaces, services, ApiResponse
-├── KeycloakAuthService.Infrastructure/  EF Core + PostgreSQL, Keycloak Admin API client
+├── KeycloakAuthService.Infrastructure/  Keycloak Admin API client
 ├── KeycloakAuthService.API/             Controllers, JWT setup, middleware, Program.cs
 ├── KeycloakAuthService.Tests/           xUnit + FakeItEasy unit and API tests
 ├── Dockerfile
@@ -60,20 +59,14 @@ KeycloakAuthService/
 
 Dependencies point inward only: `API -> Infrastructure -> Application -> Domain`.
 
-## Databases
+## Data ownership
 
-One PostgreSQL instance, one logically independent database per service:
+This service owns no database. Keycloak is the single source of truth for user
+accounts, credentials, profiles, and roles; the service reads and writes them
+through the Keycloak Admin API and the realm's token endpoints.
 
-| Database | Owner | Contents |
-|---|---|---|
-| `auth_db` | this service | `Users` table only |
-| `keycloak_db` | Keycloak | Keycloak's internal tables |
-| `product_db` | Product service | Product tables |
-| `inventory_db` | Inventory service | Stock tables |
-
-There are no shared tables, joins or cross-database foreign keys. This service
-reads its connection string from `ConnectionStrings:AuthDb` only and never
-connects to another service's database.
+The other services keep their own databases (`product_db`, `inventory_db`, ...).
+There are no shared tables, joins, or cross-database foreign keys.
 
 ## Authentication and headers
 
@@ -285,24 +278,21 @@ Response — `403 Forbidden`:
 |---|---|
 | `400` | `Role '<name>' is not supported.` (unknown role name) |
 | `403` | `Assigning the '<role>' role is not allowed during public registration.` |
-| `409` | `Username is already taken.` (local duplicate) |
-| `409` | `Email is already registered.` (local duplicate) |
 | `409` | `A user with the same username or email already exists.` (Keycloak conflict) |
 | `422` | Validation failed (see `errors` list) |
-| `500` | Local user could not be saved (Keycloak user is rolled back) |
 | `502` | Role could not be assigned (Keycloak user is rolled back) |
 
 Behavior notes:
 
-- Username and email are trimmed before the duplicate check.
+- Username and email are trimmed before the Keycloak call.
 - `role` is trimmed. Omitted, empty, or whitespace-only values resolve to `staff`.
 - Public registration may only assign `staff`. `manager` and `system_administrator`
   are rejected with `403`, so an anonymous caller can never self-assign a
   privileged role. Unsupported names are rejected with `400`.
 - The role check is enforced in the service layer, not in the controller.
 - Registration never creates, renames, or deletes Keycloak roles.
-- If role assignment or saving the local user fails after the Keycloak user was
-  created, the service attempts to delete the Keycloak user (compensation).
+- If role assignment fails after the Keycloak user was created, the service
+  attempts to delete the Keycloak user (compensation).
 
 #### Login (temporary Direct Access Grant)
 
@@ -471,7 +461,7 @@ Behavior notes:
 
 #### Get current user (me)
 
-Returns the local profile plus the user's current Keycloak realm roles.
+Returns the Keycloak profile plus the user's current Keycloak realm roles.
 
 | Item | Value |
 |---|---|
@@ -509,7 +499,7 @@ Authorization: Bearer {{access_token}}
 
 | Field | Type | Notes |
 |---|---|---|
-| `id` | GUID | local `auth_db.Users` id |
+| `id` | GUID | Keycloak user id |
 | `keycloakId` | GUID | Keycloak user id |
 | `username` | string | |
 | `email` | string | |
@@ -522,7 +512,7 @@ Authorization: Bearer {{access_token}}
 | Status | Reason |
 |---|---|
 | `401` | Missing or invalid Bearer token |
-| `404` | Local user profile not found for the token's Keycloak id |
+| `404` | Keycloak user not found for the token's Keycloak id |
 
 ### Password endpoints
 
@@ -631,7 +621,7 @@ a valid Bearer token.
 
 | Parameter | Type | Required |
 |---|---|---|
-| `id` | GUID | yes |
+| `id` | GUID | yes (Keycloak user id) |
 
 **Success response — 200 OK**
 
@@ -672,7 +662,7 @@ a valid Bearer token.
 
 | Parameter | Type | Required |
 |---|---|---|
-| `id` | GUID | yes |
+| `id` | GUID | yes (Keycloak user id) |
 
 **Request body**
 
@@ -705,8 +695,9 @@ To update only the names, omit `email`:
 > through this endpoint. If a `username` field is sent in the body, it is ignored.
 >
 > **Email is optional.** Omitting `email` (or sending `null`) keeps the existing
-> email in both the local database and Keycloak. An empty or whitespace-only
-> `email` is rejected with `422`.
+> email in Keycloak. An empty or whitespace-only `email` is rejected with `422`.
+> Omitting `firstName` or `lastName` keeps the existing value; when provided, the
+> value is trimmed and written to Keycloak.
 
 **Success response — 200 OK**
 
@@ -733,7 +724,7 @@ current or updated `email`.
 
 | Parameter | Type | Required |
 |---|---|---|
-| `id` | GUID | yes |
+| `id` | GUID | yes (Keycloak user id) |
 
 **Success response — 204 No Content**
 
@@ -747,8 +738,7 @@ No body.
 
 Behavior notes:
 
-- The Keycloak user is deleted first (a `404` there is tolerated), then the
-  local profile is removed.
+- The Keycloak user is deleted (a `404` there is tolerated).
 
 ### Role endpoints
 
@@ -903,7 +893,7 @@ Returns a single `RoleResponse`.
 
 | Parameter | Type | Required |
 |---|---|---|
-| `userId` | GUID | yes |
+| `userId` | GUID | yes (Keycloak user id) |
 
 **Success response — 200 OK**
 
@@ -930,7 +920,7 @@ Returns a single `RoleResponse`.
 
 | Parameter | Type | Required |
 |---|---|---|
-| `userId` | GUID | yes |
+| `userId` | GUID | yes (Keycloak user id) |
 | `roleName` | string | yes |
 
 **Success response — 200 OK**
@@ -1044,7 +1034,6 @@ secrets are never committed.
 
 | Setting | Environment variable | Notes |
 |---|---|---|
-| `ConnectionStrings:AuthDb` | `ConnectionStrings__AuthDb` | required |
 | `Keycloak:BaseUrl` | `Keycloak__BaseUrl` | required; `appsettings.json` uses `http://keycloak:8080` for containers, `appsettings.Development.json` overrides it with `http://localhost:8180` for local runs |
 | `Keycloak:Realm` | `Keycloak__Realm` | required; `inventory-realm` in `appsettings.json` |
 | `Keycloak:ClientId` | `Keycloak__ClientId` | required; `inventory-client` in `appsettings.json` |
@@ -1141,7 +1130,9 @@ docker compose up -d --build
 (`AUTH_DB_NAME`, `KEYCLOAK_DB_NAME`, `PRODUCT_DB_NAME`, `INVENTORY_DB_NAME`),
 the per-service database roles (`AUTH_DB_USER`/`AUTH_DB_PASSWORD`, ...), Keycloak
 URLs, realm/client IDs, audience, and application secrets. Compose reads these
-from `.env`; keep the two files in sync.
+from `.env`; keep the two files in sync. Auth Service no longer consumes the
+`AUTH_DB_*` values: they remain for PostgreSQL provisioning and the other
+services.
 
 `KEYCLOAK_INTERNAL_URL` and `KEYCLOAK_MANAGEMENT_HOST_PORT` exist in
 `.env.example` but are not currently consumed by `docker-compose.yml`. Auth
@@ -1154,62 +1145,28 @@ can override either value.
 `inventory-app`; replace it with the real `aud` claim from
 an issued access token before using protected endpoints.
 
-This repository does not create databases or roles. `auth_db` and the
-`auth_service` login role must already exist before the service starts;
-provisioning is expected to be handled by deployment tooling (planned: Ansible)
-outside this repository. Compose uses the `*_DB_NAME`, `*_DB_USER`, and
-`*_DB_PASSWORD` values from `.env` to build the connection string, so they must
-match what the external provisioning created. Each role can connect only to its
-own database. See
-[`documentation/database-operations.md`](../../../documentation/database-operations.md)
-for details.
+This repository does not create databases or roles. The service itself needs no
+database: Keycloak keeps its own PostgreSQL database, and the other services
+keep their own databases.
 
 The default stack starts PostgreSQL and Keycloak. This service, Product,
 Inventory, and Procurement are declared behind the optional `pending` profile
 because they cannot run yet (missing Dockerfiles or an unfinished
 implementation).
 
-The API does not create its tables on startup. Run the migration command in the
-[Migrations](#migrations) section once after PostgreSQL is up, otherwise the API
-starts but every user endpoint fails. There are no Compose healthchecks at this
-stage: this service starts after the Keycloak container starts, not after
-Keycloak is fully ready, so it must tolerate Keycloak still initializing.
-
-## Migrations
-
-EF Core migrations are applied **manually**; the application never touches the
-schema at startup. The EF tools load the normal application configuration, so
-`ConnectionStrings:AuthDb` must be available through an environment variable or
-user secrets. No placeholder connection string exists in the code.
-
-```bash
-cd backend/services/KeycloakAuthService
-
-export ConnectionStrings__AuthDb="Host=localhost;Port=5432;Database=auth_db;Username=auth_service;Password=<AUTH_DB_PASSWORD>"
-
-dotnet ef database update \
-  --project KeycloakAuthService.Infrastructure \
-  --startup-project KeycloakAuthService.API
-```
-
-To create a new migration:
-
-```bash
-dotnet ef migrations add <MigrationName> \
-  --project KeycloakAuthService.Infrastructure \
-  --startup-project KeycloakAuthService.API \
-  --output-dir Persistence/Migrations
-```
+The API has no schema to create and runs no migrations at startup. There are no
+Compose healthchecks at this stage: this service starts after the Keycloak
+container starts, not after Keycloak is fully ready, so it must tolerate Keycloak
+still initializing.
 
 ## Run locally without Docker
 
-1. Start PostgreSQL and Keycloak (`docker compose up -d postgres keycloak`).
-2. Store the connection string and secrets in user secrets:
+1. Start Keycloak (`docker compose up -d keycloak`).
+2. Store the Keycloak secrets in user secrets:
 
 ```bash
 cd backend/services/KeycloakAuthService/KeycloakAuthService.API
 dotnet user-secrets init
-dotnet user-secrets set "ConnectionStrings:AuthDb" "Host=localhost;Port=5432;Database=auth_db;Username=auth_service;Password=..."
 dotnet user-secrets set "Keycloak:ClientSecret" "..."
 dotnet user-secrets set "Keycloak:AdminClientSecret" "..."
 ```
@@ -1219,8 +1176,7 @@ dotnet user-secrets set "Keycloak:AdminClientSecret" "..."
 Keycloak container must be published on port `8180` (Compose does this).
 `Keycloak:Issuer` is not needed locally: it falls back to the same public URL.
 
-3. Apply the migrations (see [Migrations](#migrations)).
-4. Run it:
+3. Run it:
 
 ```bash
 dotnet run
@@ -1237,10 +1193,9 @@ dotnet build KeycloakAuthService.slnx
 dotnet test KeycloakAuthService.slnx
 ```
 
-Tests use xUnit and FakeItEasy. Unit tests fake `IKeycloakService` and
-`IUserRepository`. Integration tests use `WebApplicationFactory` with an
-in-memory database, a fake Keycloak client and a test authentication scheme.
-No real Keycloak or Docker is required.
+Tests use xUnit and FakeItEasy. Unit tests fake `IKeycloakService`. Integration
+tests use `WebApplicationFactory` with a fake Keycloak client and a test
+authentication scheme. No real Keycloak or Docker is required.
 
 The test authentication scheme reads two headers, which is only available inside
 the test host:
@@ -1268,31 +1223,23 @@ X-Test-Roles: staff,system_administrator
 - **Admin token caching.** The service-account token is cached in memory and
   renewed shortly before expiry. A lock prevents duplicate token requests. No
   Redis is involved; running multiple replicas means one token per replica.
-- **Compensation, not distributed transactions.** If role assignment or saving
-  the local user fails after the Keycloak user was created, the service tries to
-  delete that Keycloak user. If the cleanup itself fails, the failure is logged
-  and the Keycloak user must be removed manually.
-- **No local authorization data.** Roles are read from Keycloak on demand, so
-  every role change is immediately reflected. This costs one Keycloak call per
-  `/api/auth/me` request.
-- **Manual migrations.** The API never applies migrations at startup. Every
-  deployment runs `dotnet ef database update` as its own step before starting the
-  service.
-- **PostgreSQL credentials.** The local Compose file uses one PostgreSQL server
-  with one database per service. Each service has its own login role and can
-  connect only to its own database; the `postgres` admin account is used only
-  for manual administration and backups. Databases and roles are provisioned
-  outside this repository (planned: Ansible). Services read their own
-  connection string from `.env`, so the database names, roles, and passwords
-  there must match the external provisioning. Use Kubernetes Secrets for
-  deployments.
+- **Compensation, not distributed transactions.** If role assignment fails after
+  the Keycloak user was created, the service tries to delete that Keycloak user.
+  If the cleanup itself fails, the failure is logged and the Keycloak user must
+  be removed manually.
+- **No local user data.** Profiles, credentials, and roles all live in Keycloak
+  and are read on demand, so a role or profile change is immediately reflected.
+  `/api/auth/me` costs two Keycloak calls (profile and realm roles).
+- **No database.** The service has no DbContext, migrations, or connection
+  string. PostgreSQL remains the backing store for Keycloak itself and for the
+  other services.
 - **Keycloak hostname.** Compose sets `KC_HOSTNAME` to the public URL
   (`http://localhost:${KEYCLOAK_HOST_PORT}`). Tokens therefore carry the public
   issuer, while containers reach Keycloak at `http://keycloak:8080` through
   `Keycloak:BaseUrl`. Compose does not currently set
   `KC_HOSTNAME_BACKCHANNEL_DYNAMIC`, health, or metrics flags.
-- **First and last name** are stored only in `AuthDB`. Keycloak user profile
-  settings are managed separately and are not modified by this service.
+- **First and last name** are stored in the Keycloak user representation. The
+  realm's user-profile settings are not modified by this service.
 - **Keycloak client provisioning.** The service uses `inventory-client` for user
   authentication and `inventory-admin-client` for Admin API operations. Both are
   provisioned by the Ansible `keycloak` role; `inventory-client` has Direct

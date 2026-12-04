@@ -20,7 +20,6 @@ public class PasswordController : ControllerBase
     }
 
     [HttpPut("change")]
-    [Authorize]
     public async Task<IActionResult> Change(
         ChangePasswordRequest request,
         CancellationToken cancellationToken)

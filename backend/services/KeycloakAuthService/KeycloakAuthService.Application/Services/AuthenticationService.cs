@@ -8,12 +8,10 @@ namespace KeycloakAuthService.Application.Services;
 public class AuthenticationService
 {
     private readonly IKeycloakService _keycloak;
-    private readonly IUserRepository _users;
 
-    public AuthenticationService(IKeycloakService keycloak, IUserRepository users)
+    public AuthenticationService(IKeycloakService keycloak)
     {
         _keycloak = keycloak;
-        _users = users;
     }
 
     public async Task<LoginResponse> LoginAsync(
@@ -44,7 +42,7 @@ public class AuthenticationService
         Guid keycloakId,
         CancellationToken cancellationToken = default)
     {
-        var user = await _users.GetByKeycloakIdAsync(keycloakId, cancellationToken)
+        var user = await _keycloak.GetUserAsync(keycloakId, cancellationToken)
             ?? throw new NotFoundException("User not found.");
 
         var roles = await _keycloak.GetUserRolesAsync(keycloakId, cancellationToken);
@@ -52,7 +50,7 @@ public class AuthenticationService
         return new MeResponse
         {
             Id = user.Id,
-            KeycloakId = user.KeycloakId,
+            KeycloakId = user.Id,
             Username = user.Username,
             Email = user.Email,
             FirstName = user.FirstName,
@@ -66,7 +64,7 @@ public class AuthenticationService
         ChangePasswordRequest request,
         CancellationToken cancellationToken = default)
     {
-        var user = await _users.GetByKeycloakIdAsync(keycloakId, cancellationToken)
+        var user = await _keycloak.GetUserAsync(keycloakId, cancellationToken)
             ?? throw new NotFoundException("User not found.");
 
         var passwordIsValid = await _keycloak.VerifyPasswordAsync(

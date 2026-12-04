@@ -4,19 +4,17 @@ using KeycloakAuthService.Application.DTOs;
 using KeycloakAuthService.Application.Interfaces;
 using KeycloakAuthService.Application.Models;
 using KeycloakAuthService.Application.Services;
-using KeycloakAuthService.Domain.Entities;
 
 namespace KeycloakAuthService.Tests.UnitTests;
 
 public class AuthenticationServiceTests
 {
     private readonly IKeycloakService _keycloak = A.Fake<IKeycloakService>();
-    private readonly IUserRepository _users = A.Fake<IUserRepository>();
     private readonly AuthenticationService _service;
 
     public AuthenticationServiceTests()
     {
-        _service = new AuthenticationService(_keycloak, _users);
+        _service = new AuthenticationService(_keycloak);
     }
 
     [Fact]
@@ -74,26 +72,27 @@ public class AuthenticationServiceTests
     }
 
     [Fact]
-    public async Task GetMeAsync_returns_local_profile_with_keycloak_roles()
+    public async Task GetMeAsync_returns_the_keycloak_profile_and_roles()
     {
         var user = NewUser();
-        A.CallTo(() => _users.GetByKeycloakIdAsync(user.KeycloakId, A<CancellationToken>._))
+        A.CallTo(() => _keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
             .Returns(user);
-        A.CallTo(() => _keycloak.GetUserRolesAsync(user.KeycloakId, A<CancellationToken>._))
+        A.CallTo(() => _keycloak.GetUserRolesAsync(user.Id, A<CancellationToken>._))
             .Returns(new List<string> { "Staff", "Manager" });
 
-        var result = await _service.GetMeAsync(user.KeycloakId);
+        var result = await _service.GetMeAsync(user.Id);
 
         Assert.Equal(user.Id, result.Id);
+        Assert.Equal(user.Id, result.KeycloakId);
         Assert.Equal("jane", result.Username);
         Assert.Equal(new[] { "Staff", "Manager" }, result.Roles);
     }
 
     [Fact]
-    public async Task GetMeAsync_throws_not_found_when_local_user_is_missing()
+    public async Task GetMeAsync_throws_not_found_when_keycloak_user_is_missing()
     {
-        A.CallTo(() => _users.GetByKeycloakIdAsync(A<Guid>._, A<CancellationToken>._))
-            .Returns((User?)null);
+        A.CallTo(() => _keycloak.GetUserAsync(A<Guid>._, A<CancellationToken>._))
+            .Returns((KeycloakUser?)null);
 
         await Assert.ThrowsAsync<NotFoundException>(
             () => _service.GetMeAsync(Guid.NewGuid()));
@@ -103,13 +102,13 @@ public class AuthenticationServiceTests
     public async Task ChangePasswordAsync_rejects_a_wrong_current_password()
     {
         var user = NewUser();
-        A.CallTo(() => _users.GetByKeycloakIdAsync(user.KeycloakId, A<CancellationToken>._))
+        A.CallTo(() => _keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
             .Returns(user);
         A.CallTo(() => _keycloak.VerifyPasswordAsync("jane", "wrong", A<CancellationToken>._))
             .Returns(false);
 
         await Assert.ThrowsAsync<BadRequestException>(() => _service.ChangePasswordAsync(
-            user.KeycloakId,
+            user.Id,
             new ChangePasswordRequest
             {
                 CurrentPassword = "wrong",
@@ -125,13 +124,13 @@ public class AuthenticationServiceTests
     public async Task ChangePasswordAsync_updates_the_password_after_verification()
     {
         var user = NewUser();
-        A.CallTo(() => _users.GetByKeycloakIdAsync(user.KeycloakId, A<CancellationToken>._))
+        A.CallTo(() => _keycloak.GetUserAsync(user.Id, A<CancellationToken>._))
             .Returns(user);
         A.CallTo(() => _keycloak.VerifyPasswordAsync("jane", "Password_123!", A<CancellationToken>._))
             .Returns(true);
 
         await _service.ChangePasswordAsync(
-            user.KeycloakId,
+            user.Id,
             new ChangePasswordRequest
             {
                 CurrentPassword = "Password_123!",
@@ -139,7 +138,7 @@ public class AuthenticationServiceTests
             });
 
         A.CallTo(() => _keycloak.ChangePasswordAsync(
-                user.KeycloakId, "NewPassword_123!", A<CancellationToken>._))
+                user.Id, "NewPassword_123!", A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -150,12 +149,11 @@ public class AuthenticationServiceTests
         1800,
         "Bearer");
 
-    private static User NewUser() => new()
-    {
-        KeycloakId = Guid.NewGuid(),
-        Username = "jane",
-        Email = "jane@example.com",
-        FirstName = "Jane",
-        LastName = "Doe"
-    };
+    private static KeycloakUser NewUser() => new(
+        Guid.NewGuid(),
+        "jane",
+        "jane@example.com",
+        "Jane",
+        "Doe",
+        Enabled: true);
 }

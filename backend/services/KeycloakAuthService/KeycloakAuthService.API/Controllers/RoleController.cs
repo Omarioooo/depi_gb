@@ -9,7 +9,7 @@ namespace KeycloakAuthService.API.Controllers;
 
 [ApiController]
 [Route("api")]
-[Authorize(Roles = DefaultRoles.SystemAdministrator)]
+[Authorize]
 public class RoleController : ControllerBase
 {
     private readonly RoleService _roles;
