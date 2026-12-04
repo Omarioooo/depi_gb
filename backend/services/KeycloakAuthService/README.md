@@ -132,7 +132,7 @@ Every JSON response uses the shared `ApiResponse<T>` envelope:
 | `statusCode` | integer | yes; matches the HTTP status |
 | `meta` | object | yes; only populated for paged lists |
 
-- `204` responses have **no body**.
+- Operations that return no data use HTTP `200` with `data: null` in the same envelope; no endpoint returns `204 No Content`.
 - Validation errors return `422` with a populated `errors` list.
 - Unknown routes return `404`; `401` is "Authentication is required."; `403` is
   "You do not have permission to access this resource."; `405` is method not
@@ -441,9 +441,9 @@ Content-Type: application/json
 |---|---|---|
 | `refreshToken` | string | yes |
 
-**Success response — 204 No Content**
+**Success response — 200 OK**
 
-No body.
+Success is returned in the shared `ApiResponse<T>` envelope with `data: null`.
 
 **Common errors**
 
@@ -549,9 +549,9 @@ Content-Type: application/json
 | `currentPassword` | string | yes | verified against Keycloak |
 | `newPassword` | string | yes | min 8 chars |
 
-**Success response — 204 No Content**
+**Success response — 200 OK**
 
-No body.
+Success is returned in the shared `ApiResponse<T>` envelope with `data: null`.
 
 **Common errors**
 
@@ -726,9 +726,9 @@ current or updated `email`.
 |---|---|---|
 | `id` | GUID | yes (Keycloak user id) |
 
-**Success response — 204 No Content**
+**Success response — 200 OK**
 
-No body.
+Success is returned in the shared `ApiResponse<T>` envelope with `data: null`.
 
 **Common errors**
 
@@ -873,7 +873,9 @@ Returns a single `RoleResponse`.
 | Route | `/api/roles/{id:guid}` |
 | Authentication | Bearer + `system_administrator` |
 
-**Success response — 204 No Content**
+**Success response — 200 OK**
+
+Success is returned in the shared `ApiResponse<T>` envelope with `data: null`.
 
 **Common errors**
 
@@ -950,7 +952,9 @@ Returns a single `RoleResponse`.
 | Route | `/api/users/{userId:guid}/roles/{roleName}` |
 | Authentication | Bearer + `system_administrator` |
 
-**Success response — 204 No Content**
+**Success response — 200 OK**
+
+Success is returned in the shared `ApiResponse<T>` envelope with `data: null`.
 
 **Common errors**
 
@@ -1021,7 +1025,7 @@ if (pm.response.code === 200) {
 Add this to the **Tests** tab of the Logout request:
 
 ```javascript
-if (pm.response.code === 204) {
+if (pm.response.code === 200) {
   pm.environment.unset("access_token");
   pm.environment.unset("refresh_token");
 }
