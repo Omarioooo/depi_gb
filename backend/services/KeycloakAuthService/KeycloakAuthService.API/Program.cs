@@ -1,3 +1,4 @@
+using KeycloakAuthService.API.Extensions;
 using KeycloakAuthService.API.Middleware;
 
 var builder = WebApplication.CreateBuilder(args);
