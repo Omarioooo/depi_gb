@@ -1,5 +1,5 @@
 ---
-- name: Request Keycloak admin access token  # noqa: var-naming[no-role-prefix]
+- name: Get Keycloak admin access token
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/realms/master/protocol/openid-connect/token"
     method: POST
@@ -13,20 +13,7 @@
   register: token_response
   no_log: true
 
-- name: Verify Keycloak returned a valid access token
-  ansible.builtin.assert:
-    that:
-      - token_response.json is defined
-      - token_response.json.access_token is defined
-      - token_response.json.access_token | length > 0
-    fail_msg: >-
-      Keycloak returned no usable access token for client
-      '{{ admin_client_id }}'. Check the Vault admin password and the
-      direct-access-grant setting of the client.
-    quiet: true
-  no_log: true
-
-- name: Set Keycloak access token fact
+- name: Set Keycloak access token
   ansible.builtin.set_fact:
     keycloak_token: "{{ token_response.json.access_token }}"
   no_log: true

@@ -1,9 +1,5 @@
 ---
 postgres_databases:
-  - name: auth_db
-    owner: auth_service
-    password: "{{ vault_auth_db_password }}"
-
   - name: product_db
     owner: product_service
     password: "{{ vault_product_db_password }}"

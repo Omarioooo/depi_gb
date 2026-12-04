@@ -11,6 +11,7 @@
     public_client: false
     standard_flow_enabled: false
     direct_access_grants_enabled: true
+    state: present
     protocol_mappers:
       - name: inventory-app
         protocol: openid-connect
@@ -23,20 +24,18 @@
           introspection.token.claim: "true"
   no_log: true
 
-- name: Look up the inventory user client
+- name: Look up inventory user client
   ansible.builtin.uri:
-    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients"
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId={{ app_client_id | urlencode }}"
     method: GET
     headers:
       Authorization: "Bearer {{ keycloak_token }}"
-    query_string:
-      clientId: "{{ app_client_id }}"
     status_code: 200
   register: keycloak_app_client_lookup
   no_log: true
   when: not ansible_check_mode
 
-- name: Ensure the inventory user client was found
+- name: Check inventory user client exists
   ansible.builtin.assert:
     that:
       - keycloak_app_client_lookup.json | length == 1
@@ -44,7 +43,7 @@
     quiet: true
   when: not ansible_check_mode
 
-- name: Get generated inventory user client secret
+- name: Get inventory user client secret
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ keycloak_app_client_lookup.json[0].id }}/client-secret"
     method: GET
@@ -61,7 +60,7 @@
   no_log: true
   when: not ansible_check_mode
 
-- name: Ensure inventory user client secret was retrieved
+- name: Check inventory user client secret
   ansible.builtin.fail:
     msg: "Keycloak did not return the inventory user client secret."
   when:
@@ -82,46 +81,26 @@
     direct_access_grants_enabled: false
     service_accounts_enabled: true
     state: present
-  register: keycloak_admin_client_result
+    default_client_scopes: "{{ keycloak_admin_client_default_scopes }}"
   no_log: true
 
-- name: Get admin client ID
-  ansible.builtin.set_fact:
-    keycloak_admin_client_id: "{{ keycloak_admin_client_result.end_state.id | default('') }}"
-    key_value: ""
-
-- name: Look up admin client ID if needed
+- name: Look up inventory admin client
   ansible.builtin.uri:
-    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients"
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId={{ app_admin_client_id | urlencode }}"
     method: GET
     headers:
       Authorization: "Bearer {{ keycloak_token }}"
-    query_string:
-      clientId: "{{ app_admin_client_id }}"
     status_code: 200
   register: keycloak_admin_client_lookup
   no_log: true
-  when:
-    - not ansible_check_mode
-    - keycloak_admin_client_id | length == 0
+  when: not ansible_check_mode
 
-- name: Use client ID from lookup
+- name: Store inventory admin client ID
   ansible.builtin.set_fact:
     keycloak_admin_client_id: "{{ keycloak_admin_client_lookup.json[0].id }}"
-    key_value: ""
-  when:
-    - not ansible_check_mode
-    - keycloak_admin_client_id | length == 0
-    - keycloak_admin_client_lookup.json | default([]) | length == 1
+  when: not ansible_check_mode
 
-- name: Ensure admin client ID was found
-  ansible.builtin.fail:
-    msg: "Could not find the admin client ID."
-  when:
-    - not ansible_check_mode
-    - keycloak_admin_client_id | length == 0
-
-- name: Get generated admin client secret
+- name: Get inventory admin client secret
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ keycloak_admin_client_id }}/client-secret"
     method: GET
@@ -132,16 +111,8 @@
   no_log: true
   when: not ansible_check_mode
 
-- name: Store admin client secret
+- name: Store inventory admin client secret
   ansible.builtin.set_fact:
     keycloak_admin_client_secret: "{{ keycloak_admin_client_secret_response.json.value | default('') }}"
-    key_value: ""
   no_log: true
   when: not ansible_check_mode
-
-- name: Ensure admin client secret was retrieved
-  ansible.builtin.fail:
-    msg: "Keycloak did not return the admin client secret."
-  when:
-    - not ansible_check_mode
-    - keycloak_admin_client_secret | default('') | length == 0

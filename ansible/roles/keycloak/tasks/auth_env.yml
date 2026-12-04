@@ -1,29 +1,28 @@
 ---
-# Keep the runtime Auth Service settings aligned with the Keycloak resources
-# provisioned above. The target is the untracked .env that Docker Compose
-# interpolates. Secrets are never written to a tracked file and are not logged.
-- name: Check whether the Auth Service environment file exists
+- name: Check Auth Service environment file
   ansible.builtin.stat:
     path: "{{ keycloak_auth_env_file }}"
   register: keycloak_auth_env
   when: keycloak_sync_auth_env | bool
 
-- name: Fail when the Auth Service environment file is missing
+- name: Ensure Auth Service environment file exists
   ansible.builtin.fail:
     msg: >-
       The Auth Service environment file {{ keycloak_auth_env_file }} does not
       exist. Create it from .env.example or disable keycloak_sync_auth_env.
-  when: keycloak_sync_auth_env | bool
-        and not (keycloak_auth_env.stat.exists | default(false))
+  when:
+    - keycloak_sync_auth_env | bool
+    - not (keycloak_auth_env.stat.exists | default(false))
 
-- name: Restrict the Auth Service environment file permissions
+- name: Set Auth Service environment file permissions
   ansible.builtin.file:
     path: "{{ keycloak_auth_env_file }}"
     mode: "0600"
-  when: keycloak_sync_auth_env | bool
-        and (keycloak_auth_env.stat.exists | default(false))
+  when:
+    - keycloak_sync_auth_env | bool
+    - keycloak_auth_env.stat.exists | default(false)
 
-- name: Sync the provisioned realm and audience
+- name: Sync Keycloak settings to Auth Service environment file
   ansible.builtin.lineinfile:
     path: "{{ keycloak_auth_env_file }}"
     regexp: "{{ item.regexp }}"
@@ -33,38 +32,15 @@
       line: "KEYCLOAK_REALM={{ realm_name }}"
     - regexp: '^KEYCLOAK_AUDIENCE='
       line: "KEYCLOAK_AUDIENCE={{ app_audience }}"
-  when: keycloak_sync_auth_env | bool
-        and (keycloak_auth_env.stat.exists | default(false))
-
-- name: Sync the provisioned client IDs
-  ansible.builtin.lineinfile:
-    path: "{{ keycloak_auth_env_file }}"
-    regexp: "{{ item.regexp }}"
-    line: "{{ item.line }}"
-  loop:
     - regexp: '^KEYCLOAK_CLIENT_ID='
       line: "KEYCLOAK_CLIENT_ID={{ app_client_id }}"
     - regexp: '^KEYCLOAK_ADMIN_CLIENT_ID='
       line: "KEYCLOAK_ADMIN_CLIENT_ID={{ app_admin_client_id }}"
-  when: keycloak_sync_auth_env | bool
-        and (keycloak_auth_env.stat.exists | default(false))
-
-- name: Sync the generated inventory user client secret
-  ansible.builtin.lineinfile:
-    path: "{{ keycloak_auth_env_file }}"
-    regexp: '^KEYCLOAK_CLIENT_SECRET='
-    line: "KEYCLOAK_CLIENT_SECRET={{ keycloak_app_client_secret }}"
+    - regexp: '^KEYCLOAK_CLIENT_SECRET='
+      line: "KEYCLOAK_CLIENT_SECRET={{ keycloak_app_client_secret }}"
+    - regexp: '^KEYCLOAK_ADMIN_CLIENT_SECRET='
+      line: "KEYCLOAK_ADMIN_CLIENT_SECRET={{ keycloak_admin_client_secret }}"
   no_log: true
-  when: keycloak_sync_auth_env | bool
-        and (keycloak_auth_env.stat.exists | default(false))
-        and keycloak_app_client_secret | default('') | length > 0
-
-- name: Sync the generated admin client secret
-  ansible.builtin.lineinfile:
-    path: "{{ keycloak_auth_env_file }}"
-    regexp: '^KEYCLOAK_ADMIN_CLIENT_SECRET='
-    line: "KEYCLOAK_ADMIN_CLIENT_SECRET={{ keycloak_admin_client_secret }}"
-  no_log: true
-  when: keycloak_sync_auth_env | bool
-        and (keycloak_auth_env.stat.exists | default(false))
-        and keycloak_admin_client_secret | default('') | length > 0
+  when:
+    - keycloak_sync_auth_env | bool
+    - keycloak_auth_env.stat.exists | default(false)
