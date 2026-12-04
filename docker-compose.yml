@@ -42,8 +42,6 @@ services:
       dockerfile: Dockerfile
     container_name: inventory-auth-service
     environment:
-      ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__AuthDb: "Host=postgres;Port=5432;Database=${AUTH_DB_NAME};Username=${AUTH_DB_USER};Password=${AUTH_DB_PASSWORD};Maximum Pool Size=20"
       Keycloak__Realm: ${KEYCLOAK_REALM}
       Keycloak__ClientId: ${KEYCLOAK_CLIENT_ID}
       Keycloak__ClientSecret: ${KEYCLOAK_CLIENT_SECRET}
@@ -149,3 +147,4 @@ services:
 
 volumes:
   postgres-data: {}
+  jenkins-data: {}
