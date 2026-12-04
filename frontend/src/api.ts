@@ -116,6 +116,9 @@ export function useApi<T>(path: string | null) {
   return { ...state, reload };
 }
 
+/** One date format everywhere: day and time to the minute, in the user's locale. */
+export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 export type Page<T> = { items: T[]; page: number; pageSize: number; totalCount: number };
 
 export type Product = {

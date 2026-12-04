@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, query, useApi, type ApiError, type Page, type Product } from "../api";
+import { api, query, useApi, when, type ApiError, type Page, type Product } from "../api";
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
 import { FormError, Modal } from "../components/Modal";
@@ -59,7 +59,7 @@ export function Products() {
     { header: "Category", cell: (p) => p.category },
     { header: "Unit", cell: (p) => p.unitOfMeasure },
     { header: "Status", cell: (p) => <span className={`tag ${p.isActive ? "ok" : "off"}`}>{p.isActive ? "Active" : "Inactive"}</span> },
-    { header: "Updated", cell: (p) => <span title={p.updatedBy ?? undefined}>{new Date(p.updatedAt).toLocaleString()}</span> },
+    { header: "Updated", cell: (p) => <span title={p.updatedBy ?? undefined}>{when(p.updatedAt)}</span> },
   ];
   if (user?.isManager)
     columns.push({

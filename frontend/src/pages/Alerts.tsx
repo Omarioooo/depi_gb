@@ -1,3 +1,4 @@
+import { when } from "../api";
 import { DataTable, type Column } from "../components/DataTable";
 
 // Not connected yet: the Notification service does not exist. When it does, load
@@ -14,11 +15,11 @@ type Alert = {
 
 const columns: Column<Alert>[] = [
   { header: "Product", cell: (a) => a.product },
-  { header: "Location", cell: (a) => a.location },
+  { header: "Location", cell: (a) => <span className="bin">{a.location}</span> },
   { header: "Quantity", cell: (a) => a.currentQuantity, align: "right" },
   { header: "Threshold", cell: (a) => a.threshold, align: "right" },
   { header: "Status", cell: (a) => a.status },
-  { header: "Raised", cell: (a) => new Date(a.createdAt).toLocaleString() },
+  { header: "Raised", cell: (a) => when(a.createdAt) },
   { header: "", align: "right", cell: () => <button disabled>Acknowledge</button> },
 ];
 

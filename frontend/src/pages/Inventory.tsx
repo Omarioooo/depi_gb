@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, query, useApi, type ApiError, type Page, type Product, type StockItem, type StockMovement } from "../api";
+import { api, query, useApi, when, type ApiError, type Page, type Product, type StockItem, type StockMovement } from "../api";
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
 import { FormError, Modal } from "../components/Modal";
@@ -129,11 +129,11 @@ function StockList({ catalog }: { catalog: Catalog }) {
 
   const columns: Column<StockItem>[] = [
     { header: "Product", cell: (s) => catalog.name(s.productId) },
-    { header: "Location", cell: (s) => s.location },
+    { header: "Location", cell: (s) => <span className="bin">{s.location}</span> },
     { header: "Quantity", cell: (s) => s.quantity, align: "right" },
     { header: "Threshold", cell: (s) => s.threshold, align: "right" },
     { header: "Status", cell: stockStatus },
-    { header: "Updated", cell: (s) => new Date(s.updatedAt).toLocaleString() },
+    { header: "Updated", cell: (s) => when(s.updatedAt) },
   ];
 
   return (
@@ -174,9 +174,9 @@ function History({ catalog }: { catalog: Catalog }) {
   );
 
   const columns: Column<StockMovement>[] = [
-    { header: "When", cell: (m) => new Date(m.occurredAt).toLocaleString() },
+    { header: "When", cell: (m) => when(m.occurredAt) },
     { header: "Product", cell: (m) => catalog.name(m.productId) },
-    { header: "Location", cell: (m) => m.location },
+    { header: "Location", cell: (m) => <span className="bin">{m.location}</span> },
     { header: "Type", cell: (m) => m.type },
     { header: "Change", cell: (m) => (m.quantity > 0 ? `+${m.quantity}` : m.quantity), align: "right" },
     { header: "After", cell: (m) => m.quantityAfter, align: "right" },

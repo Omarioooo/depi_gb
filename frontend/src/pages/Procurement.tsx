@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, query, useApi, type ApiError, type GoodsReceipt, type OrderStatus, type Page, type PurchaseOrder, type Supplier } from "../api";
+import { api, query, useApi, when, type ApiError, type GoodsReceipt, type OrderStatus, type Page, type PurchaseOrder, type Supplier } from "../api";
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
 import { FormError, Modal } from "../components/Modal";
@@ -17,7 +17,6 @@ const STATUS: Record<OrderStatus, { label: string; tag: string }> = {
 const RECEIPT_TAG: Record<GoodsReceipt["status"], string> = { Applied: "ok", Pending: "warn", Failed: "bad" };
 
 const shortId = (id: string) => id.slice(0, 8).toUpperCase();
-const when = (iso: string) => new Date(iso).toLocaleString();
 
 // shortcut: loads the first 100 suppliers for the picker and for showing names, like useProducts.
 function useSuppliers() {
@@ -379,7 +378,7 @@ function OrderDetail({
               columns={[
                 { header: "Received", cell: (r: GoodsReceipt) => when(r.receivedAt) },
                 { header: "By", cell: (r: GoodsReceipt) => r.receivedBy ?? "—" },
-                { header: "Location", cell: (r: GoodsReceipt) => r.location },
+                { header: "Location", cell: (r: GoodsReceipt) => <span className="bin">{r.location}</span> },
                 { header: "Reference", cell: (r: GoodsReceipt) => r.reference ?? "—" },
                 { header: "Items", cell: (r: GoodsReceipt) => r.lines.map((l) => `${l.quantity} × ${catalog.name(l.productId)}`).join(", ") },
                 {

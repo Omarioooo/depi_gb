@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom";
 import { useApi, type Page, type Product, type StockItem } from "../api";
 
+// A tone only shows when there is something to act on: zero items below threshold is good news.
 function Stat({ label, value, to, tone }: { label: string; value?: number; to: string; tone?: "warn" | "bad" }) {
   return (
-    <Link to={to} className={`stat ${tone ?? ""}`}>
+    <Link to={to} className={`stat ${value ? tone ?? "" : ""}`}>
       <span>{label}</span>
       <strong>{value ?? "—"}</strong>
     </Link>

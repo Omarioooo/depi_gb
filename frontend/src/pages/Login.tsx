@@ -36,7 +36,7 @@ export function Login() {
     <div className="login">
       <form onSubmit={submit} className="card">
         <h1>Warehouse Inventory</h1>
-        <p className="muted">Sign in with your company account.</p>
+        <p className="muted">Sign in with your company account</p>
         <label>
           Username
           <input name="username" autoComplete="username" required autoFocus />
