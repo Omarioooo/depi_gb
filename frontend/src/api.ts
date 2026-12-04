@@ -154,3 +154,44 @@ export type StockMovement = {
   operationId: string;
   occurredAt: string;
 };
+
+export type Supplier = {
+  id: string;
+  name: string;
+  contactName: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  isActive: boolean;
+  createdBy: string | null;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type OrderStatus = "Draft" | "Submitted" | "Approved" | "PartiallyReceived" | "Completed" | "Cancelled";
+
+export type PurchaseOrder = {
+  id: string;
+  supplierId: string;
+  status: OrderStatus;
+  notes: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  lines: { id: string; lineNo: number; productId: string; quantityOrdered: number; quantityReceived: number }[];
+};
+
+export type GoodsReceipt = {
+  id: string;
+  receiptKey: string;
+  location: string;
+  reference: string | null;
+  receivedBy: string | null;
+  receivedAt: string;
+  status: "Pending" | "Applied" | "Failed";
+  lastError: string | null;
+  lines: { id: string; orderLineId: string; productId: string; quantity: number; applied: boolean }[];
+};

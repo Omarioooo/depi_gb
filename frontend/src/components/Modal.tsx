@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
 /** A native <dialog>, so focus trapping and Escape-to-close come from the browser. */
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -9,7 +9,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   }, []);
 
   return (
-    <dialog ref={ref} className="modal" onClose={onClose} aria-labelledby="modal-title">
+    <dialog ref={ref} className={wide ? "modal wide" : "modal"} onClose={onClose} aria-labelledby="modal-title">
       <header>
         <h2 id="modal-title">{title}</h2>
         <button className="ghost" onClick={onClose} aria-label="Close">

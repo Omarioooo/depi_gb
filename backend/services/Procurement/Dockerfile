@@ -13,7 +13,8 @@ RUN apt-get update \
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle/ gradle/
 
-RUN chmod +x gradlew
+# Windows checkouts turn gradlew into CRLF, which Linux cannot run.
+RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
 
 # Cache dependency resolution separately from application source changes.
 RUN ./gradlew dependencies --no-daemon
@@ -40,9 +41,10 @@ COPY --from=builder --chown=spring:spring /workspace/app.jar /app/app.jar
 
 USER spring:spring
 
+ENV SERVER_PORT=8080
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl --fail --silent http://127.0.0.1:8080/actuator/health || exit 1
+    CMD curl --fail --silent http://127.0.0.1:8080/health || exit 1
 
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

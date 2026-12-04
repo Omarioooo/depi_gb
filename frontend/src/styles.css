@@ -115,6 +115,7 @@ table[aria-busy="true"] tbody { opacity: 0.6; }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .form-error { color: var(--bad); background: var(--bad-bg); padding: 8px 10px; border-radius: var(--radius); margin: 0; }
 .modal { width: min(480px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px 20px; }
+.modal.wide { width: min(780px, calc(100vw - 32px)); }
 .modal::backdrop { background: rgb(17 24 39 / 0.4); }
 .modal header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .modal h2 { margin: 0; font-size: 17px; }
@@ -131,3 +132,12 @@ table[aria-busy="true"] tbody { opacity: 0.6; }
   .brand { padding-bottom: 8px; }
   .content { padding: 16px; }
 }
+
+/* Purchase order detail */
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px 16px; margin: 0 0 16px; }
+.facts div { display: grid; gap: 2px; }
+.facts dt { color: var(--muted); font-size: 12.5px; }
+.facts dd { margin: 0; }
+.modal section { margin-top: 16px; }
+.modal .table-wrap { max-height: 260px; overflow: auto; }
+.line-row { display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; align-items: center; }

@@ -114,6 +114,47 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  supplier-service:
+    build:
+      context: ./backend
+      dockerfile: services/Supplier/Dockerfile
+    container_name: inventory-supplier-service
+    environment:
+      ConnectionStrings__Suppliers: "Host=postgres;Database=supplier_db;Username=postgres;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
+      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+    depends_on:
+      postgres:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  # Spring Boot (Java). Flyway creates the tables, but procurement_db itself must already exist.
+  procurement-service:
+    build:
+      context: ./backend/services/Procurement
+    container_name: inventory-procurement-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/procurement_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      SERVICES_INVENTORY: http://inventory-service:8080
+      KEYCLOAK_BASE_URL: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
+      KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
+      KEYCLOAK_ISSUER: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+    depends_on:
+      postgres:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
   gateway:
     build:
       context: ./backend
@@ -127,12 +168,16 @@ services:
       ReverseProxy__Clusters__auth__Destinations__d1__Address: http://auth-service:8080/
       ReverseProxy__Clusters__product__Destinations__d1__Address: http://product-service:8080/
       ReverseProxy__Clusters__inventory__Destinations__d1__Address: http://inventory-service:8080/
+      ReverseProxy__Clusters__supplier__Destinations__d1__Address: http://supplier-service:8080/
+      ReverseProxy__Clusters__procurement__Destinations__d1__Address: http://procurement-service:8080/
     ports:
       - "${GATEWAY_HOST_PORT}:8080"
     depends_on:
       - auth-service
       - product-service
       - inventory-service
+      - supplier-service
+      - procurement-service
     restart: unless-stopped
 
   frontend:

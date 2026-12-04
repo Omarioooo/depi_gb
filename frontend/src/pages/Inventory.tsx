@@ -15,7 +15,7 @@ const OPERATIONS: Record<Operation, string> = {
 
 // shortcut: loads the first 100 active products for the pickers and for showing names; add a
 // searchable product picker once the catalog grows past that.
-function useProducts() {
+export function useProducts() {
   const { data } = useApi<Page<Product>>("/api/products?pageSize=100");
   const byId = new Map(data?.items.map((p) => [p.id, p]));
   return { products: data?.items.filter((p) => p.isActive) ?? [], name: (id: string) => byId.get(id)?.name ?? id.slice(0, 8) };
@@ -83,9 +83,9 @@ export function Inventory() {
   );
 }
 
-type Catalog = ReturnType<typeof useProducts>;
+export type Catalog = ReturnType<typeof useProducts>;
 
-function ProductSelect({ products, value, required, allowAny }: { products: Product[]; value?: string; required?: boolean; allowAny?: boolean }) {
+export function ProductSelect({ products, value, required, allowAny }: { products: Product[]; value?: string; required?: boolean; allowAny?: boolean }) {
   return (
     <select name="productId" defaultValue={value ?? ""} required={required} aria-label="Product">
       <option value="">{allowAny ? "Any product" : "Choose a product…"}</option>
@@ -218,7 +218,7 @@ function History({ catalog }: { catalog: Catalog }) {
 }
 
 /** One key per opened form: resubmitting the same form after a timeout cannot apply the change twice. */
-function newKey() {
+export function newKey() {
   return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
