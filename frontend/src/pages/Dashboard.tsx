@@ -1,5 +1,7 @@
 import { Link } from "react-router-dom";
-import { useApi, type Page, type Product, type StockItem } from "../api";
+import { useApi, when, type Page, type Product, type StockItem } from "../api";
+import type { Alert } from "./Alerts";
+import { useProducts } from "./Inventory";
 
 // A tone only shows when there is something to act on: zero items below threshold is good news.
 function Stat({ label, value, to, tone }: { label: string; value?: number; to: string; tone?: "warn" | "bad" }) {
@@ -17,6 +19,8 @@ export function Dashboard() {
   const stocked = useApi<Page<StockItem>>("/api/inventory?pageSize=1");
   const low = useApi<Page<StockItem>>("/api/inventory?stockStatus=below-threshold&pageSize=1");
   const out = useApi<Page<StockItem>>("/api/inventory?stockStatus=out-of-stock&pageSize=1");
+  const alerts = useApi<Page<Alert>>("/api/alerts?status=Active&pageSize=5");
+  const catalog = useProducts();
   const error = active.error ?? stocked.error ?? low.error ?? out.error;
 
   return (
@@ -35,10 +39,26 @@ export function Dashboard() {
       </section>
 
       <section className="panel">
-        <h2>Active alerts</h2>
-        <p className="muted">
-          Alerts will appear here once the Notification service is connected. <Link to="/alerts">Open alerts</Link>
-        </p>
+        <h2>Active alerts{alerts.data ? ` (${alerts.data.totalCount})` : ""}</h2>
+        {alerts.error ? (
+          <p className="muted">Alerts could not be loaded: {alerts.error.message}</p>
+        ) : alerts.data?.items.length ? (
+          <ul className="alert-list">
+            {alerts.data.items.map((a) => (
+              <li key={a.id}>
+                <span>
+                  {catalog.name(a.productId)} <span className="bin">{a.location}</span>
+                </span>
+                <span className="muted">
+                  {a.currentQuantity} of {a.threshold} · {when(a.createdAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">{alerts.loading ? "Loading…" : "No active alerts."}</p>
+        )}
+        <Link to="/alerts">Open alerts</Link>
       </section>
     </>
   );

@@ -177,23 +177,41 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  gateway:
+  # Consumes Inventory's stock events from RabbitMQ and keeps low-stock alerts. Creates notification_db on first start.
+  notification-service:
     build:
       context: ./backend
-      dockerfile: gateway/DepiGb.Gateway/Dockerfile
-    container_name: inventory-gateway
+      dockerfile: services/Notification/Dockerfile
+    container_name: inventory-notification-service
     environment:
+      ConnectionStrings__Notifications: "Host=postgres;Database=notification_db;Username=postgres;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__User: ${RABBITMQ_USER:?set RABBITMQ_USER in .env}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+      Notification__MaxDeliveries: 5
+      Notification__RetryDelaySeconds: 2
       Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
       Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
       Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
       Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
-      ReverseProxy__Clusters__auth__Destinations__d1__Address: http://auth-service:8080/
-      ReverseProxy__Clusters__product__Destinations__d1__Address: http://product-service:8080/
-      ReverseProxy__Clusters__inventory__Destinations__d1__Address: http://inventory-service:8080/
-      ReverseProxy__Clusters__supplier__Destinations__d1__Address: http://supplier-service:8080/
-      ReverseProxy__Clusters__procurement__Destinations__d1__Address: http://procurement-service:8080/
-      ReverseProxy__Clusters__reporting__Destinations__d1__Address: http://reporting-service:8080/
+    depends_on:
+      postgres:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  # nginx: serves the dashboard and routes /api to the services, which each check the token themselves.
+  # Published on both ports: the dashboard URL and the API URL the Vite dev server proxies to.
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    container_name: inventory-gateway
     ports:
+      - "${FRONTEND_HOST_PORT}:8080"
       - "${GATEWAY_HOST_PORT}:8080"
     depends_on:
       - auth-service
@@ -202,16 +220,7 @@ services:
       - supplier-service
       - procurement-service
       - reporting-service
-    restart: unless-stopped
-
-  frontend:
-    build:
-      context: ./frontend
-    container_name: inventory-frontend
-    ports:
-      - "${FRONTEND_HOST_PORT}:8080"
-    depends_on:
-      - gateway
+      - notification-service
     restart: unless-stopped
 
 volumes:
