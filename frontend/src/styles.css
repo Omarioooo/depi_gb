@@ -136,6 +136,7 @@ table[aria-busy="true"] tbody { opacity: 0.6; }
 
 /* Forms and modal */
 .form { display: grid; gap: 16px; }
+.form :is(input, select) { min-width: 0; }
 .form label, .card label { display: grid; gap: 4px; font-weight: 500; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }

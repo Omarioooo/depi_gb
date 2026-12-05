@@ -29,7 +29,7 @@ function refreshOnce(): Promise<Refresh> {
   return refreshing;
 }
 
-type Options = { method?: string; body?: unknown; headers?: Record<string, string> };
+type Options = { method?: string; body?: unknown; headers?: Record<string, string>; raw?: boolean };
 
 async function send(path: string, options: Options, retry: boolean): Promise<any> {
   const token = session.get()?.accessToken;
@@ -55,6 +55,7 @@ async function send(path: string, options: Options, retry: boolean): Promise<any
     else throw new ApiError(503, "auth_unavailable", "Your session could not be renewed right now. Try again shortly.");
   }
 
+  if (response.ok && options.raw) return response;
   const text = await response.text();
   let body: any = null;
   try {
@@ -83,6 +84,16 @@ export const api = {
     send(path, { method: "POST", body, headers }, true) as Promise<T>,
   put: <T>(path: string, body: unknown) => send(path, { method: "PUT", body }, true) as Promise<T>,
   del: (path: string) => send(path, { method: "DELETE" }, true),
+  /** Saves a file response (such as a CSV report) under the name the server gives it. */
+  download: async (path: string) => {
+    const response: Response = await send(path, { raw: true }, true);
+    const name = /filename="?([^";]+)/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? "report.csv";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  },
 };
 
 /** Builds a query string, skipping empty values. */

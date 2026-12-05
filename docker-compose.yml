@@ -155,6 +155,28 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  # No database: builds each report from the Product and Inventory APIs with the caller's token.
+  reporting-service:
+    build:
+      context: ./backend
+      dockerfile: services/Reporting/Dockerfile
+    container_name: inventory-reporting-service
+    environment:
+      Services__Product: http://product-service:8080
+      Services__Inventory: http://inventory-service:8080
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
+      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+    depends_on:
+      product-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
   gateway:
     build:
       context: ./backend
@@ -170,6 +192,7 @@ services:
       ReverseProxy__Clusters__inventory__Destinations__d1__Address: http://inventory-service:8080/
       ReverseProxy__Clusters__supplier__Destinations__d1__Address: http://supplier-service:8080/
       ReverseProxy__Clusters__procurement__Destinations__d1__Address: http://procurement-service:8080/
+      ReverseProxy__Clusters__reporting__Destinations__d1__Address: http://reporting-service:8080/
     ports:
       - "${GATEWAY_HOST_PORT}:8080"
     depends_on:
@@ -178,6 +201,7 @@ services:
       - inventory-service
       - supplier-service
       - procurement-service
+      - reporting-service
     restart: unless-stopped
 
   frontend:
