@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: depi-gb
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: auth-service
+  template:
+    metadata:
+      labels:
+        app: auth-service
+    spec:
+      containers:
+      - name: auth-service
+        image: depi/auth-service:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        - name: Keycloak__Realm
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_REALM } }
+        - name: Keycloak__ClientId
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_CLIENT_ID } }
+        - name: Keycloak__ClientSecret
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_CLIENT_SECRET } }
+        - name: Keycloak__AdminClientId
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_ADMIN_CLIENT_ID } }
+        - name: Keycloak__AdminClientSecret
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_ADMIN_CLIENT_SECRET } }
+        - name: Keycloak__Audience
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_AUDIENCE } }
+        - name: Keycloak__Issuer
+          value: http://keycloak:8080/realms/inventory-realm
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi", cpu: "500m" }
+        readinessProbe:
+          tcpSocket: { port: 8080 }
+        livenessProbe:
+          tcpSocket: { port: 8080 }
+          initialDelaySeconds: 20

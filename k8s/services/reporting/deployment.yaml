@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reporting-service
+  namespace: depi-gb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: reporting-service
+  template:
+    metadata:
+      labels:
+        app: reporting-service
+    spec:
+      containers:
+      - name: reporting-service
+        image: depi/reporting-service:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        # No database: builds each report from the Product and Inventory APIs with the caller's token.
+        env:
+        - name: Services__Product
+          value: http://product-service:8080
+        - name: Services__Inventory
+          value: http://inventory-service:8080
+        - name: Keycloak__BaseUrl
+          value: http://keycloak:8080
+        - name: Keycloak__Realm
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_REALM } }
+        - name: Keycloak__Audience
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_AUDIENCE } }
+        - name: Keycloak__Issuer
+          value: http://keycloak:8080/realms/inventory-realm
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi", cpu: "500m" }
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          initialDelaySeconds: 20
