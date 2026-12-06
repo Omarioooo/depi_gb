@@ -80,3 +80,24 @@ public sealed class IdempotencyRecord
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+/// <summary>
+/// An event waiting to be published. It is saved in the same transaction as the stock change,
+/// so a committed change always has its event and a rolled-back one never does.
+/// </summary>
+public sealed class OutboxMessage
+{
+    /// <summary>Same value as the event's EventId; consumers deduplicate on it.</summary>
+    public Guid Id { get; set; }
+
+    [Required, MaxLength(100)]
+    public string EventType { get; set; } = string.Empty;
+
+    /// <summary>The full serialized event envelope.</summary>
+    [Required]
+    public string Payload { get; set; } = string.Empty;
+
+    public DateTimeOffset OccurredAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public DateTimeOffset? PublishedAt { get; set; }
+}

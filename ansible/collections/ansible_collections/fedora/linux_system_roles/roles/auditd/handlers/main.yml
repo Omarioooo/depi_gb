@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Restart auditd
+  ansible.builtin.service:
+    name: "{{ __auditd_service }}"
+    state: restarted
+    use: service
+  when: auditd_start_service | bool

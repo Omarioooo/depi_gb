@@ -9,6 +9,7 @@ public sealed class UpdateProductService(ProductDbContext db)
     public async Task<(ProductItem? Product, bool NotFound, bool DuplicateSku)> ExecuteAsync(
         Guid id,
         UpdateProductRequest request,
+        string? actor,
         CancellationToken cancellationToken)
     {
         var product = await db.Products.FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
@@ -23,6 +24,7 @@ public sealed class UpdateProductService(ProductDbContext db)
         product.Category = request.Category.Trim();
         product.UnitOfMeasure = request.UnitOfMeasure.Trim();
         product.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        product.UpdatedBy = actor;
 
         try
         {

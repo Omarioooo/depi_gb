@@ -1,0 +1,8 @@
+download_url: https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/artifacts/fedora-linux_system_roles-2.7.0.tar.gz
+format_version: 1.0.0
+name: linux_system_roles
+namespace: fedora
+server: https://galaxy.ansible.com/api/
+signatures: []
+version: 2.7.0
+version_url: /api/content/published/v3/plugin/ansible/content/published/collections/index/fedora/linux_system_roles/versions/2.7.0/

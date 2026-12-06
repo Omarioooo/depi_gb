@@ -1,0 +1,151 @@
+---
+####################################################################
+# WARNING: These are designed specifically for Ansible tests       #
+# and should not be used as examples of how to write Ansible roles #
+####################################################################
+
+# Copyright (c) Ansible Project
+# GNU General Public License v3.0+ (see LICENSES/GPL-3.0-or-later.txt or https://www.gnu.org/licenses/gpl-3.0.txt)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+- name: Include distribution and Python version specific variables
+  ansible.builtin.include_vars: '{{ lookup(''first_found'', params) }}'
+  vars:
+    params:
+      files:
+        - '{{ ansible_facts.distribution }}-{{ ansible_facts.distribution_major_version }}.yml'
+        - '{{ ansible_facts.distribution }}-{{ ansible_facts.distribution_version }}.yml'
+        - '{{ ansible_facts.os_family }}.yml'
+        - default.yml
+      paths:
+        - '{{ role_path }}/vars'
+
+# postgresql-setup needs the system bus, which is not present in all Fedora test images
+- name: Make sure the D-Bus service is installed and started (Fedora)
+  when: ansible_facts.service_mgr == 'systemd' and ansible_facts.distribution == 'Fedora'
+  block:
+    - name: Install D-Bus broker (Fedora)
+      ansible.builtin.package:
+        name: dbus-broker
+        state: present
+
+    - name: Start D-Bus broker (Fedora)
+      ansible.builtin.systemd:
+        name: dbus-broker
+        state: started
+
+- name: stop postgresql service
+  ansible.builtin.service:
+    name: "{{ postgresql_service }}"
+    state: stopped
+  ignore_errors: true
+
+- name: remove old db (RedHat or Suse)
+  ansible.builtin.file:
+    path: '{{ pg_dir }}'
+    state: absent
+  ignore_errors: true
+  when: ansible_facts.os_family == "RedHat" or ansible_facts.os_family == "Suse"
+
+- name: remove old db config and files (debian)
+  ansible.builtin.file:
+    path: '{{ loop_item }}'
+    state: absent
+  ignore_errors: true
+  when: ansible_facts.os_family == "Debian"
+  loop:
+    - /etc/postgresql
+    - /var/lib/postgresql
+  loop_control:
+    loop_var: loop_item
+
+- name: install dependencies for postgresql test
+  ansible.builtin.package:
+    name: '{{ postgresql_package_item }}'
+    state: present
+  with_items: '{{ postgresql_packages }}'
+  loop_control:
+    loop_var: postgresql_package_item
+
+- name: Initialize postgres (RedHat systemd)
+  ansible.builtin.command: postgresql-setup initdb
+  when: ansible_facts.os_family == "RedHat" and ansible_facts.service_mgr == "systemd"
+
+- name: Fix postgres user (Archlinux)
+  ansible.builtin.user:
+    name: postgres
+    state: present
+    expires: -1  # never
+  when: ansible_facts.os_family == "Archlinux"
+
+- name: Initialize postgres (Archlinux)
+  ansible.builtin.command: su - postgres -c "initdb --locale en_US.UTF-8 -D '/var/lib/postgres/data'"
+  args:
+    creates: /var/lib/postgres/data/PG_VERSION
+  when: ansible_facts.os_family == "Archlinux"
+
+- name: Initialize postgres (Alpine)
+  ansible.builtin.command: su - postgres -c "initdb --locale en_US.UTF-8 -D '/var/lib/postgresql/data'"
+  when: ansible_facts.os_family == "Alpine"
+
+- name: Initialize postgres (Debian)
+  ansible.builtin.shell: . /usr/share/postgresql-common/maintscripts-functions && set_system_locale && /usr/bin/pg_createcluster -u postgres {{ pg_ver }} main
+  args:
+    creates: /etc/postgresql/{{ pg_ver }}/
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Make installable on Arch
+  community.general.ini_file:
+    path: /usr/lib/systemd/system/postgresql.service
+    section: Service
+    option: "{{ item }}"
+    state: absent
+  loop:
+    - PrivateTmp
+    - ProtectHome
+    - ProtectSystem
+    - NoNewPrivileges
+    - ProtectControlGroups
+    - ProtectKernelModules
+    - ProtectKernelTunables
+    - PrivateDevices
+    - RestrictAddressFamilies
+    - RestrictNamespaces
+    - RestrictRealtime
+    - SystemCallArchitectures
+  when: ansible_facts.distribution == 'Archlinux'
+
+- name: Make installable on Arch
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: ansible_facts.distribution == 'Archlinux'
+
+- name: Initialize postgres (Suse)
+  ansible.builtin.service:
+    name: postgresql
+    state: started
+  when: ansible_facts.os_family == 'Suse'
+
+- name: Copy pg_hba into place
+  ansible.builtin.template:
+    src: files/pg_hba.conf
+    dest: '{{ pg_hba_location }}'
+    owner: '{{ pg_user }}'
+    group: '{{ pg_group }}'
+    mode: '0644'
+
+# Suse initializes the database on its first start, so it must be restarted to load pg_hba.conf
+- name: start postgresql service
+  ansible.builtin.service:
+    name: "{{ postgresql_service }}"
+    state: "{{ 'restarted' if ansible_facts.os_family == 'Suse' else 'started' }}"
+
+- name: Get PostgreSQL version
+  become_user: '{{ pg_user }}'
+  become: true
+  ansible.builtin.shell: echo 'SHOW SERVER_VERSION' | psql --tuples-only --no-align --dbname postgres
+  register: postgres_version_resp
+
+- name: Print PostgreSQL server version
+  ansible.builtin.debug:
+    msg: '{{ postgres_version_resp.stdout }}'

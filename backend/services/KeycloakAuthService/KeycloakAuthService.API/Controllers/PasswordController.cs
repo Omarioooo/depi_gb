@@ -1,5 +1,6 @@
 using KeycloakAuthService.API.Auth;
 using KeycloakAuthService.Application.DTOs;
+using KeycloakAuthService.Application.Results;
 using KeycloakAuthService.Application.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -29,6 +30,6 @@ public class PasswordController : ControllerBase
             request,
             cancellationToken);
 
-        return NoContent();
+        return Ok(ApiResponse<object?>.Ok(null, "Password changed successfully."));
     }
 }

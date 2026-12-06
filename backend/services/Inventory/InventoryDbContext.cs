@@ -10,6 +10,8 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
 
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
 
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         var stock = modelBuilder.Entity<StockItem>();
@@ -39,6 +41,13 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         movement.Property(m => m.Reference).HasMaxLength(100);
         movement.Property(m => m.PerformedBy).HasMaxLength(200);
         movement.Property(m => m.OccurredAt).IsRequired();
+
+        var outbox = modelBuilder.Entity<OutboxMessage>();
+        outbox.ToTable("outbox_messages");
+        outbox.HasKey(o => o.Id);
+        outbox.Property(o => o.EventType).HasMaxLength(100).IsRequired();
+        outbox.Property(o => o.Payload).IsRequired();
+        outbox.HasIndex(o => o.PublishedAt);
 
         var idempotency = modelBuilder.Entity<IdempotencyRecord>();
         idempotency.ToTable("idempotency_records");

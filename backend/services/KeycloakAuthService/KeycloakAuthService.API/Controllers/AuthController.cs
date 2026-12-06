@@ -42,9 +42,7 @@ public class AuthController : ControllerBase
     {
         var tokens = await _authentication.LoginAsync(request, cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<LoginResponse>.Ok(tokens, "Login successful."));
+        return Ok(ApiResponse<LoginResponse>.Ok(tokens, "Login successful."));
     }
 
     [HttpPost("logout")]
@@ -55,7 +53,7 @@ public class AuthController : ControllerBase
     {
         await _authentication.LogoutAsync(request, cancellationToken);
 
-        return NoContent();
+        return Ok(ApiResponse<object?>.Ok(null, "Logout successful."));
     }
 
     [HttpPost("refresh-token")]
@@ -66,9 +64,7 @@ public class AuthController : ControllerBase
     {
         var tokens = await _authentication.RefreshTokenAsync(request, cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<LoginResponse>.Ok(tokens, "Token refreshed successfully."));
+        return Ok(ApiResponse<LoginResponse>.Ok(tokens, "Token refreshed successfully."));
     }
 
     [HttpGet("me")]
@@ -77,8 +73,6 @@ public class AuthController : ControllerBase
     {
         var profile = await _authentication.GetMeAsync(User.GetKeycloakId(), cancellationToken);
 
-        return StatusCode(
-            StatusCodes.Status200OK,
-            ApiResponse<MeResponse>.Ok(profile, "User profile retrieved successfully."));
+        return Ok(ApiResponse<MeResponse>.Ok(profile, "User profile retrieved successfully."));
     }
 }

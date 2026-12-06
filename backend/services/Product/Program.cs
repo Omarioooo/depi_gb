@@ -1,3 +1,4 @@
+using DepiGb.Shared;
 using Microsoft.EntityFrameworkCore;
 using Product;
 using Product.Services;
@@ -5,6 +6,7 @@ using Product.Services;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
+builder.Services.AddDepiAuth(builder.Configuration);
 builder.Services.AddHealthChecks();
 builder.Services.AddScoped<CreateProductService>();
 builder.Services.AddScoped<ListProductsService>();
@@ -25,12 +27,17 @@ builder.Services.AddDbContext<ProductDbContext>(options => options.UseNpgsql(con
 
 var app = builder.Build();
 
+app.UseDepiObservability();
+app.UseAuthentication();
+app.UseAuthorization();
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
 
 app.MapHealthChecks("/health");
+app.MapDepiMetrics();
 app.MapProductEndpoints();
 
 await using (var scope = app.Services.CreateAsyncScope())

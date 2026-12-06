@@ -1,0 +1,264 @@
+---
+
+- name: Add blivet package repository
+  when:
+    - _blivet_custom_repo.key is defined
+    - _blivet_custom_repo.key_name is defined
+    - _blivet_custom_repo.repository is defined
+  block:
+    - name: Add repo key
+      ansible.builtin.get_url:
+        url: "{{ _blivet_custom_repo.key }}"
+        dest: "/etc/apt/trusted.gpg.d/{{ _blivet_custom_repo.key_name }}"
+        mode: "0644"
+
+    - name: Add blivet repo
+      ansible.builtin.apt_repository:
+        repo: "{{ _blivet_custom_repo.repository }}"
+        state: present
+
+- name: Make sure blivet is available
+  package:
+    name: "{{ blivet_package_list }}"
+    state: present
+    use: "{{ (__storage_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+  when: storage_skip_checks is not defined or not "blivet_available" in storage_skip_checks
+
+- name: Show storage_pools
+  debug:
+    var: storage_pools | d([])
+    verbosity: 1
+
+- name: Show storage_volumes
+  debug:
+    var: storage_volumes | d([])
+    verbosity: 1
+
+- name: Get required packages
+  fedora.linux_system_roles.blivet:
+    pools: "{{ storage_pools | default([]) }}"
+    volumes: "{{ storage_volumes | default([]) }}"
+    use_partitions: "{{ storage_use_partitions }}"
+    disklabel_type: "{{ storage_disklabel_type }}"
+    pool_defaults: "{{ storage_pool_defaults }}"
+    volume_defaults: "{{ storage_volume_defaults }}"
+    packages_only: true
+    uses_kmod_kvdo: "{{ __storage_uses_kmod_kvdo }}"
+  register: package_info
+  when: storage_skip_checks is not defined or not "packages_installed" in storage_skip_checks
+
+- name: Enable copr repositories if needed
+  include_tasks: enable_coprs.yml
+  vars:
+    copr_packages: "{{ package_info.packages }}"
+  when: storage_skip_checks is not defined or not "packages_installed" in storage_skip_checks
+
+- name: Make sure required packages are installed
+  package:
+    name: "{{ package_info.packages + extra_pkgs + stratis_packages }}"
+    state: present
+    use: "{{ (__storage_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+  when: storage_skip_checks is not defined or not "packages_installed" in storage_skip_checks
+  vars:
+  # for some reason the blivet module does not pick up on the
+  # kpartx dependency, and I'm not sure from the role parameters
+  # how to know if kpartx is needed - so maybe this can be moved
+  # into blivet, or made conditional
+    extra_pkgs:
+      - kpartx
+    stratis_packages: "{{ __storage_manage_stratis | ternary(__storage_stratis_packages, []) }}"
+
+- name: Ensure stratisd is running and enabled
+  service:
+    name: stratisd
+    state: started
+    enabled: true
+  when: __storage_manage_stratis
+
+- name: Manage storage devices and check for errors
+  vars:
+  # rejectattr required because the fix to service_facts is on Ansible > 2.12 only
+  # https://github.com/ansible/ansible/pull/75326
+    storage_cryptsetup_services: "{{ ansible_facts.services.values() | selectattr('name', 'defined') | selectattr('status', 'defined') | rejectattr('status', 'match', '^not-found$') | rejectattr('status', 'match', '^masked$') | rejectattr('status', 'match', '^failed$') | map(attribute='name') | select('match', '^systemd-cryptsetup@') | list if 'services' in ansible_facts else [] }}"
+  block:
+    - name: Get service facts
+      service_facts: null
+      no_log: "{{ ansible_verbosity < 2 }}"
+      when:
+        - not "services" in ansible_facts
+        - not "cryptsetup_services" in storage_skip_checks | d([])
+
+    - name: Mask the systemd cryptsetup services
+      systemd:
+        name: "{{ item }}"
+        masked: true
+      loop: "{{ storage_cryptsetup_services }}"
+
+    - name: Manage the pools and volumes to match the specified state
+      fedora.linux_system_roles.blivet:
+        pools: "{{ storage_pools | default([]) }}"
+        volumes: "{{ storage_volumes | default([]) }}"
+        use_partitions: "{{ storage_use_partitions }}"
+        disklabel_type: "{{ storage_disklabel_type }}"
+        pool_defaults: "{{ storage_pool_defaults }}"
+        volume_defaults: "{{ storage_volume_defaults }}"
+        safe_mode: "{{ storage_safe_mode }}"
+      # yamllint disable-line rule:line-length
+        diskvolume_mkfs_option_map: "{{ __storage_blivet_diskvolume_mkfs_option_map | d(omit) }}"
+      # yamllint enable rule:line-length
+        uses_kmod_kvdo: "{{ __storage_uses_kmod_kvdo }}"
+        destroy_partition_device: "{{ storage_destroy_partition_device }}"
+      register: blivet_output
+
+    - name: Workaround for udev issue on some platforms
+      command: udevadm trigger --subsystem-match=block
+      changed_when: false
+      when:
+        - storage_udevadm_trigger | d(false)
+        - blivet_output is changed
+
+    - name: Check if /etc/fstab is present
+      stat:
+        path: /etc/fstab
+      register: __storage_fstab
+
+    - name: Add fingerprint to /etc/fstab if present
+      lineinfile:
+        insertbefore: "^#"
+        firstmatch: true
+        line: "{{ __str }}"
+        regexp: "{{ __str }}"
+        path: /etc/fstab
+        state: present
+      vars:
+        __str: "# system_role:storage"
+      when:
+        - __storage_fstab.stat.exists
+        - blivet_output is changed
+  rescue:
+    - name: Failed message
+      fail:
+        msg: "{{ ansible_failed_result }}"
+  always:
+    - name: Unmask the systemd cryptsetup services
+      systemd:
+        name: "{{ item }}"
+        masked: false
+      loop: "{{ storage_cryptsetup_services }}"
+
+- name: Show blivet_output
+  debug:
+    var: blivet_output
+    verbosity: 1
+
+# - name: Print mod args
+#   debug:
+#     msg: mod_args {{ blivet_output.mod_arg_str }}
+
+- name: Set the list of pools for test verification
+  set_fact:
+    _storage_pools_list: "{{ blivet_output.pools }}"
+
+- name: Set the list of volumes for test verification
+  set_fact:
+    _storage_volumes_list: "{{ blivet_output.volumes }}"
+
+# Mount Management
+#
+# remove obsolete mounts
+#  removed
+#  reformatted (just add w/ new settings?)
+#  changed options? (just add w/ new settings?)
+# add new mounts
+#
+# XXX Apparently we have to do the removals, then tell systemd to
+#     update its view, then set up the new mounts. Otherwise,
+#     systemd will forcibly prevent mounting a new volume to an
+#     existing mount point.
+# include_mount.yml selects the vendored (python 2) or ansible.posix.mount
+# module.
+- name: Remove obsolete mounts
+  include_tasks: include_mount.yml
+  vars:
+    __storage_mount_args:
+      src: "{{ mount_info['src'] | default(omit) }}"
+      path: "{{ mount_info['path'] }}"
+      fstype: "{{ mount_info['fstype'] | default(omit) }}"
+      opts: "{{ mount_info['opts'] | default(omit) }}"
+      state: "{{ mount_info['state'] }}"
+  loop: "{{ blivet_output.mounts | selectattr('state', 'defined') | selectattr('state', 'match', '^absent$') | list }}"
+  loop_control:
+    loop_var: mount_info
+
+- name: Tell systemd to refresh its view of /etc/fstab
+  systemd:
+    daemon_reload: true
+  when: blivet_output['mounts'] | length > 0
+
+# include_mount.yml selects the vendored (python 2) or ansible.posix.mount
+# module.
+- name: Set up new/current mounts
+  include_tasks: include_mount.yml
+  vars:
+    __storage_mount_args:
+      src: "{{ mount_info['src'] | default(omit) }}"
+      path: "{{ mount_info['path'] }}"
+      fstype: "{{ mount_info['fstype'] | default(omit) }}"
+      opts: "{{ mount_info['opts'] | default(omit) }}"
+      state: "{{ mount_info['state'] }}"
+  loop: "{{ blivet_output.mounts | selectattr('state', 'defined') | rejectattr('state', 'match', '^absent$') | list }}"
+  loop_control:
+    loop_var: mount_info
+
+- name: Manage mount ownership/permissions
+  file:
+    path: "{{ mount_info['path'] }}"
+    owner: "{{ mount_info['owner'] if 'owner' in mount_info else omit }}"
+    group: "{{ mount_info['group'] if 'group' in mount_info else omit }}"
+    mode: "{{ mount_info['mode'] if 'mode' in mount_info else omit }}"
+    state: directory
+  when: mount_info['owner'] != none or mount_info['group'] != none or mount_info['mode'] != none
+  loop: "{{ blivet_output.mounts | selectattr('state', 'defined') | rejectattr('state', 'match', '^absent$') | list }}"
+  loop_control:
+    loop_var: mount_info
+
+#
+# Manage /etc/crypttab
+#
+- name: Retrieve facts for the /etc/crypttab file
+  stat:
+    path: /etc/crypttab
+  register: __storage_crypttab
+
+# Assisted by OpenCode using model GPT-6.1 Sol
+- name: Manage /etc/crypttab to account for changes we just made
+  lineinfile:
+    path: /etc/crypttab
+  # The line option is used when `state: present`
+    line: "{{ entry.name }} {{ entry.backing_device }} {{ entry.password }}"
+  # The regexp option is used when `state: absent` to remove entries
+  # regardless of password
+    regexp: ^{{ entry.name }} {{ entry.backing_device }}
+    state: "{{ entry.state }}"
+    create: true
+    mode: "{{ __storage_crypttab.stat.mode | d('0600') }}"
+    owner: "{{ __storage_crypttab.stat.pw_name | d('root') }}"
+    group: "{{ __storage_crypttab.stat.gr_name | d('root') }}"
+  loop: "{{ blivet_output.crypts }}"
+  loop_control:
+    loop_var: entry
+  register: __storage_crypttab_update
+
+- name: Tell systemd to refresh its view of /etc/fstab and /etc/crypttab
+  systemd:
+    daemon_reload: true
+  when: blivet_output['mounts'] | length > 0 or __storage_crypttab_update is changed
+
+#
+# Update facts since we may have changed system state.
+#
+# Should this be in a handler instead?
+#
+- name: Update facts
+  setup: null
+  when: not ansible_check_mode

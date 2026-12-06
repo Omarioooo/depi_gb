@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: MIT
+# Inputs:
+#   __systemd_list_name - name of variable to use for operation
+---
+- name: Manage unit files, templates, and directories
+  when:
+    - __systemd_list_name in __list_names
+    - __systemd_list | length > 0
+  vars:
+    __systemd_list: "{{ lookup('vars', __systemd_list_name) }}"
+    __list_names:
+      - systemd_unit_files
+      - systemd_unit_file_templates
+      - systemd_dropins
+  block:
+    - name: Fail if file_content is used with unit file templates
+      fail:
+        msg: >-
+          file_content is not supported for systemd_unit_file_templates -
+          use systemd_unit_files instead - the content of file_content
+          is already processed as a Jinja template by Ansible
+      when:
+        - __systemd_list_name == "systemd_unit_file_templates"
+        - __systemd_list | select('mapping') | selectattr('file_content', 'defined') | list | length > 0
+
+    - name: Fail if file_content is not a string
+      fail:
+        msg: >-
+          file_content must be a string - not a string for
+          {{ __non_string | map(attribute='item') | list }}
+      vars:
+        __non_string: "{{ __systemd_list | select('mapping') | selectattr('file_content', 'defined') | rejectattr('file_content', 'string') | list }}"
+      when: __non_string | length > 0
+
+  # this uses __systemd_list set above
+    - name: Manage user info
+      include_tasks: manage_user_info.yml
+
+    - name: Manage files and templates
+      when: __systemd_dict_list | length > 0
+      vars:
+        __unit: "{{ item.item | basename | regex_replace('[.]j2$', '') if __systemd_list_name in ['systemd_unit_file_templates', 'systemd_dropins'] else item.item | basename }}"
+        __file: "{{ '99-override.conf' if __systemd_list_name == 'systemd_dropins' else __unit }}"
+        __path: "{{ item.units_dir ~ '/' ~ '.'.join(__unit.split('.')[:-1]) ~ '.d' if __systemd_list_name == 'systemd_dropins' else item.units_dir }}"
+        __systemd_present: "{{ __systemd_dict_list | selectattr('state', 'match', '^present$') | list }}"
+        __systemd_present_src: "{{ __systemd_present | rejectattr('file_content', 'defined') | list }}"
+        __systemd_present_content: "{{ __systemd_present | selectattr('file_content', 'defined') | list }}"
+        __systemd_absent: "{{ __systemd_dict_list | selectattr('state', 'match', '^absent$') | list }}"
+      block:
+        - name: Ensure directories are present for users
+          file:
+            path: "{{ __path }}"
+            owner: "{{ item.user }}"
+            state: directory
+            mode: "{{ item.dir_mode }}"
+          loop: "{{ __systemd_present | rejectattr('user', 'match', '^root$') | list }}"
+
+        - name: Ensure directories are present for dropins
+          file:
+            path: "{{ __path }}"
+            owner: "{{ item.user }}"
+            state: directory
+            mode: "{{ item.dir_mode }}"
+          when: __systemd_list_name == "systemd_dropins"
+          loop: "{{ __systemd_present }}"
+
+        - name: Ensure unit files are present
+          copy:
+            src: "{{ item.item }}"
+            dest: "{{ __path }}/{{ __file }}"
+            owner: "{{ item.user }}"
+            group: "{{ item.group }}"
+            mode: "{{ item.mode }}"
+          when: __systemd_list_name == "systemd_unit_files"
+          loop: "{{ __systemd_present_src }}"
+          register: __systemd_unit_files_result
+
+        - name: Ensure unit file templates are present
+          template:
+            src: "{{ item.item }}"
+            dest: "{{ __path }}/{{ __file }}"
+            owner: "{{ item.user }}"
+            group: "{{ item.group }}"
+            mode: "{{ item.mode }}"
+          when: __systemd_list_name != "systemd_unit_files"
+          loop: "{{ __systemd_present_src }}"
+          register: __systemd_unit_file_templates_result
+
+        - name: Ensure unit files from file_content are present
+          copy:
+            content: "{{ item.file_content }}"
+            dest: "{{ __path }}/{{ __file }}"
+            owner: "{{ item.user }}"
+            group: "{{ item.group }}"
+            mode: "{{ item.mode }}"
+          loop: "{{ __systemd_present_content }}"
+          register: __systemd_unit_file_content_result
+
+        - name: Ensure unit files are absent
+          file:
+            path: "{{ __path }}/{{ __file }}"
+            state: absent
+          loop: "{{ __systemd_absent }}"
+          register: __systemd_unit_files_absent_result
+
+      # store users with changed files for the daemon reload in main.yml
+      # the registered results are overwritten each iteration of the include
+        - name: Record users with changed unit files
+          set_fact:
+            __systemd_users_with_changes: "{{ (__systemd_users_with_changes + __changed_users) | unique | list }}"
+          vars:
+            __all_results: "{{ __systemd_unit_files_result.get('results', []) + __systemd_unit_file_templates_result.get('results', []) + __systemd_unit_file_content_result.get('results', []) + __systemd_unit_files_absent_result.get('results', []) }}"
+            __changed_users: "{{ __all_results | selectattr('changed', 'defined') | selectattr('changed') | map(attribute='item') | map(attribute='user') | list }}"
+
+        - name: Find files in dropins directory
+          find:
+            path: "{{ __path }}"
+          loop: "{{ __systemd_absent }}"
+          when: __systemd_list_name == "systemd_dropins"
+          register: __systemd_find
+
+        - name: Remove dropin directory if no more files
+          file:
+            path: "{{ __dropin_dir }}"
+            state: absent
+          loop: "{{ __systemd_find.results | d([]) }}"
+          vars:
+            __find_item: "{{ item.item }}"
+            __dropin_unit: "{{ __find_item.item | basename | regex_replace('[.]j2$', '') }}"
+            __dropin_dir: "{{ __find_item.units_dir ~ '/' ~ '.'.join(__dropin_unit.split('.')[:-1]) ~ '.d' }}"
+          when:
+            - __systemd_list_name == "systemd_dropins"
+            - item.matched == 0

@@ -11,12 +11,15 @@ services:
       POSTGRES_DB: postgres
     ports:
       - "127.0.0.1:${POSTGRES_HOST_PORT}:5432"
-    networks:
-      - data-network
     volumes:
-      - postgres-data:/var/lib/postgresql
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
-  
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     container_name: inventory-keycloak
@@ -25,19 +28,17 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
       KC_DB: postgres
-      KC_DB_URL: "jdbc:postgresql://postgres:${POSTGRES_HOST_PORT}/${KEYCLOAK_DB_NAME}"
+      KC_DB_URL: jdbc:postgresql://postgres:5432/${KEYCLOAK_DB_NAME}
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KC_HOSTNAME: http://localhost:${KEYCLOAK_HOST_PORT}
       KC_HTTP_ENABLED: "true"
     ports:
       - "${KEYCLOAK_HOST_PORT}:8080"
-    networks:
-      - app-network
-      - data-network
+      - "${KEYCLOAK_MANAGEMENT_HOST_PORT}:9000"
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
 
   # --- Services that cannot run yet --------
@@ -48,83 +49,180 @@ services:
       dockerfile: Dockerfile
     container_name: auth-service
     environment:
-      ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__AuthDb: "Host=postgres;Port=5432;Database=${AUTH_DB_NAME};Username=${AUTH_DB_USER};Password=${AUTH_DB_PASSWORD};Maximum Pool Size=20"
       Keycloak__Realm: ${KEYCLOAK_REALM}
       Keycloak__ClientId: ${KEYCLOAK_CLIENT_ID}
       Keycloak__ClientSecret: ${KEYCLOAK_CLIENT_SECRET}
       Keycloak__AdminClientId: ${KEYCLOAK_ADMIN_CLIENT_ID}
       Keycloak__AdminClientSecret: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
       Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
-      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+      Keycloak__Issuer: ${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}
     ports:
       - "${AUTH_SERVICE_HOST_PORT}:8080"
-    networks:
-      - app-network
-      - data-network
     depends_on:
       keycloak:
         condition: service_started
     restart: unless-stopped
 
-  product:
-    profiles: ["pending"]
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: inventory-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      - "${RABBITMQ_MANAGEMENT_HOST_PORT}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+
+  product-service:
     build:
-      context: ./backend/services/Product
-      dockerfile: Dockerfile
+      context: ./backend
+      dockerfile: services/Product/Dockerfile
     container_name: inventory-product-service
     environment:
-      ASPNETCORE_ENVIRONMENT: Production
-      ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__Products: "Host=postgres;Port=5432;Database=${PRODUCT_DB_NAME};Username=${PRODUCT_DB_USER};Password=${PRODUCT_DB_PASSWORD};Maximum Pool Size=20"
-    ports:
-      - "${PRODUCT_SERVICE_HOST_PORT}:8080"
-    networks:
-      - app-network
-      - data-network
+      ConnectionStrings__Products: "Host=postgres;Database=product_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
 
-  inventory:
-    profiles: ["pending"]
+  inventory-service:
     build:
-      context: ./backend/services/Inventory
-      dockerfile: Dockerfile
-    container_name: inventory-service
+      context: ./backend
+      dockerfile: services/Inventory/Dockerfile
+    container_name: inventory-inventory-service
     environment:
-      ASPNETCORE_ENVIRONMENT: Production
-      ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__Inventory: "Host=postgres;Port=5432;Database=${INVENTORY_DB_NAME};Username=${INVENTORY_DB_USER};Password=${INVENTORY_DB_PASSWORD};Maximum Pool Size=20"
-    ports:
-      - "${INVENTORY_SERVICE_HOST_PORT}:8080"
-    networks:
-      - app-network
-      - data-network
+      ConnectionStrings__Inventory: "Host=postgres;Database=inventory_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      Services__Product: http://product-service:8080
+      RabbitMq__Host: rabbitmq
+      RabbitMq__User: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     depends_on:
       postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      product-service:
+        condition: service_started
+      keycloak:
         condition: service_started
     restart: unless-stopped
 
-  procurement:
-    profiles: ["pending"]
+  supplier-service:
+    build:
+      context: ./backend
+      dockerfile: services/Supplier/Dockerfile
+    container_name: inventory-supplier-service
+    environment:
+      ConnectionStrings__Suppliers: "Host=postgres;Database=supplier_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  procurement-service:
     build:
       context: ./backend/services/Procurement
-      dockerfile: Dockerfile
     container_name: inventory-procurement-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/procurement_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SERVICES_INVENTORY: http://inventory-service:8080
+      KEYCLOAK_BASE_URL: ${KEYCLOAK_INTERNAL_URL}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE}
+      KEYCLOAK_ISSUER: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      inventory-service:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  reporting-service:
+    build:
+      context: ./backend
+      dockerfile: services/Reporting/Dockerfile
+    container_name: inventory-reporting-service
+    environment:
+      Services__Product: http://product-service:8080
+      Services__Inventory: http://inventory-service:8080
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+    depends_on:
+      product-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./backend
+      dockerfile: services/Notification/Dockerfile
+    container_name: inventory-notification-service
+    environment:
+      ConnectionStrings__Notifications: "Host=postgres;Database=notification_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__User: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      Notification__MaxDeliveries: 5
+      Notification__RetryDelaySeconds: 2
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    container_name: inventory-gateway
     ports:
-      - "${PROCUREMENT_SERVICE_HOST_PORT}:8080"
-    networks:
-      - app-network
-      - data-network
-    restart: "no"
+      - "${FRONTEND_HOST_PORT}:8080"
+      - "${GATEWAY_HOST_PORT}:8080"
+    depends_on:
+      - auth-service
+      - product-service
+      - inventory-service
+      - supplier-service
+      - procurement-service
+      - reporting-service
+      - notification-service
+    restart: unless-stopped
 
 volumes:
-  postgres-data: {}
-    
-networks:
-  app-network:
-    driver: bridge
-  data-network:
-    driver: bridge
+  postgres-data:

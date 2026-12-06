@@ -1,3 +1,5 @@
+using System.Text.Json;
+using DepiGb.Shared;
 using Inventory.DTOs;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -43,6 +45,7 @@ public sealed class StockService(InventoryDbContext db)
         var movement = CreateMovement(
             item, MovementType.In, request.Quantity, request.Reason, request.Reference, request.PerformedBy, operationId);
         db.StockMovements.Add(movement);
+        Emit(item, movement);
         ReserveKey(key, "stock-in", movement, operationId);
 
         var (movements, error) = await SaveAsync([movement], key, cancellationToken);
@@ -72,6 +75,7 @@ public sealed class StockService(InventoryDbContext db)
         var movement = CreateMovement(
             item, MovementType.Out, -request.Quantity, request.Reason, request.Reference, request.PerformedBy, operationId);
         db.StockMovements.Add(movement);
+        Emit(item, movement);
         ReserveKey(key, "stock-out", movement, operationId);
 
         var (movements, error) = await SaveAsync([movement], key, cancellationToken);
@@ -104,6 +108,7 @@ public sealed class StockService(InventoryDbContext db)
         var movement = CreateMovement(
             item, MovementType.Adjustment, request.QuantityDelta, request.Reason.Trim(), request.Reference, request.PerformedBy, operationId);
         db.StockMovements.Add(movement);
+        Emit(item, movement);
         ReserveKey(key, "adjustment", movement, operationId);
 
         var (movements, error) = await SaveAsync([movement], key, cancellationToken);
@@ -154,6 +159,8 @@ public sealed class StockService(InventoryDbContext db)
             destination, MovementType.TransferIn, request.Quantity, request.Reason, request.Reference, request.PerformedBy, operationId);
 
         db.StockMovements.AddRange(outbound, inbound);
+        Emit(source, outbound);
+        Emit(destination, inbound);
         ReserveKey(key, "transfer", outbound, operationId);
 
         var (movements, error) = await SaveAsync([outbound, inbound], key, cancellationToken);
@@ -209,6 +216,31 @@ public sealed class StockService(InventoryDbContext db)
             ? (null, new ApiError("idempotency_key_reused", "This idempotency key was already processed."), true)
             : (movement, null, true);
     }
+
+    /// <summary>Queues StockChanged, and StockBelowThreshold when this change crosses the threshold, in the same transaction.</summary>
+    private void Emit(StockItem item, StockMovement movement)
+    {
+        db.OutboxMessages.Add(ToOutbox(EventEnvelope<StockChanged>.Create(
+            EventTypes.StockChanged,
+            new StockChanged(
+                item.Id, item.ProductId, item.Location, movement.Type.ToString(), movement.Quantity,
+                movement.QuantityAfter, item.Threshold, movement.OperationId, movement.Reference))));
+
+        var before = movement.QuantityAfter - movement.Quantity;
+        if (item.Threshold > 0 && before >= item.Threshold && movement.QuantityAfter < item.Threshold)
+            db.OutboxMessages.Add(ToOutbox(EventEnvelope<StockBelowThreshold>.Create(
+                EventTypes.StockBelowThreshold,
+                new StockBelowThreshold(item.Id, item.ProductId, item.Location, movement.QuantityAfter, item.Threshold))));
+    }
+
+    private static OutboxMessage ToOutbox<T>(EventEnvelope<T> envelope) =>
+        new()
+        {
+            Id = envelope.EventId,
+            EventType = envelope.EventType,
+            Payload = JsonSerializer.Serialize(envelope),
+            OccurredAt = envelope.OccurredAt
+        };
 
     private void ReserveKey(string? key, string operation, StockMovement movement, Guid operationId)
     {

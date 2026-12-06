@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+  namespace: depi-gb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: product-service
+  template:
+    metadata:
+      labels:
+        app: product-service
+    spec:
+      containers:
+      - name: product-service
+        image: depi/product-service:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        # Must come before the connection string: $(POSTGRES_PASSWORD) only expands earlier vars.
+        - name: POSTGRES_PASSWORD
+          valueFrom: { secretKeyRef: { name: depi-env, key: POSTGRES_PASSWORD } }
+        - name: ConnectionStrings__Products
+          value: "Host=postgres;Database=product_db;Username=postgres;Password=$(POSTGRES_PASSWORD)"
+        - name: Keycloak__BaseUrl
+          value: http://keycloak:8080
+        - name: Keycloak__Realm
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_REALM } }
+        - name: Keycloak__Audience
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_AUDIENCE } }
+        - name: Keycloak__Issuer
+          value: http://keycloak:8080/realms/inventory-realm
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi", cpu: "500m" }
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          initialDelaySeconds: 20

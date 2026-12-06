@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Ensure that crypto_policy_reload variable works
+  hosts: all
+  tags:
+    - tests::booted
+  tasks:
+    - name: Run test
+      block:
+        - name: Run role to make sure all dependencies are installed
+          include_tasks: tasks/run_role_with_clear_facts.yml
+
+        - name: Get SSHD pid before policy update
+          command: systemctl show sshd -p MainPID --value # noqa command-instead-of-module
+          changed_when: false
+          register: sshd_pid_before
+
+        - name: Check that sshd is running
+          assert:
+            that:
+              - sshd_pid_before.stdout | int > 0
+
+        - name: Change policy from DEFAULT TO LEGACY (disable reload)
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            crypto_policies_policy: LEGACY
+            crypto_policies_reload: false
+
+        - name: Get sshd pid after first update
+          command: systemctl show sshd -p MainPID --value # noqa command-instead-of-module
+          changed_when: false
+          register: sshd_pid_after_first
+
+        - name: Verify that policy was changed to LEGACY
+          assert:
+            that:
+              - crypto_policies_active == 'LEGACY'
+        - name: Check the sshd was not reloaded
+          assert:
+            that:
+              - sshd_pid_before.stdout == sshd_pid_after_first.stdout
+
+        - name: Change policy from LEGACY to DEFAULT (reload by default)
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            crypto_policies_policy: DEFAULT
+
+        - name: Get sshd pid after second update
+          command: systemctl show sshd -p MainPID --value # noqa command-instead-of-module
+          changed_when: false
+          register: sshd_pid_after_second
+
+        - name: Verify that policy was changed to DEFAULT
+          assert:
+            that:
+              - crypto_policies_active == 'DEFAULT'
+
+        - name: Check the sshd was reloaded
+          assert:
+            that:
+              - sshd_pid_after_second.stdout | int > 0
+              - sshd_pid_after_first.stdout != sshd_pid_after_second.stdout
+
+      always:
+        - name: Restore policy to DEFAULT
+          tags:
+            - tests::cleanup
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            crypto_policies_policy: DEFAULT
+        - name: Check restoration
+          tags:
+            - tests::cleanup
+          block:
+            - name: Flush handlers
+              meta: flush_handlers
+            - name: Check the current policy has been restored to DEFAULT
+              assert:
+                that:
+                  - crypto_policies_active == 'DEFAULT'
+                  - crypto_policies_reboot_required | bool

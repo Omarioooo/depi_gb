@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: procurement-service
+  namespace: depi-gb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: procurement-service
+  template:
+    metadata:
+      labels:
+        app: procurement-service
+    spec:
+      containers:
+      - name: procurement-service
+        image: depi/procurement-service:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        # Spring Boot (Java): Flyway creates the tables, but procurement_db itself must already exist.
+        env:
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:postgresql://postgres:5432/procurement_db
+        - name: SPRING_DATASOURCE_USERNAME
+          value: postgres
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom: { secretKeyRef: { name: depi-env, key: POSTGRES_PASSWORD } }
+        - name: SERVICES_INVENTORY
+          value: http://inventory-service:8080
+        - name: KEYCLOAK_BASE_URL
+          value: http://keycloak:8080
+        - name: KEYCLOAK_REALM
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_REALM } }
+        - name: KEYCLOAK_AUDIENCE
+          valueFrom: { secretKeyRef: { name: depi-env, key: KEYCLOAK_AUDIENCE } }
+        - name: KEYCLOAK_ISSUER
+          value: http://keycloak:8080/realms/inventory-realm
+        resources:
+          requests: { memory: "256Mi", cpu: "100m" }
+          limits:   { memory: "512Mi", cpu: "1" }
+        # The JVM starts slowly: allow up to 2 minutes before the other probes begin.
+        startupProbe:
+          httpGet: { path: /health, port: 8080 }
+          periodSeconds: 5
+          failureThreshold: 24
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+        # TCP, not /health: Actuator's health includes the database, and a database outage
+        # should take the pod out of rotation, not restart it.
+        livenessProbe:
+          tcpSocket: { port: 8080 }
