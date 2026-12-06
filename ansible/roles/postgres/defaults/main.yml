@@ -1,0 +1,13 @@
+---
+postgres_databases:
+  - name: product_db
+    owner: product_service
+    password: "{{ vault_product_db_password }}"
+
+  - name: inventory_db
+    owner: inventory_service
+    password: "{{ vault_inventory_db_password }}"
+
+  - name: keycloak_db
+    owner: keycloak_service
+    password: "{{ vault_keycloak_db_password }}"

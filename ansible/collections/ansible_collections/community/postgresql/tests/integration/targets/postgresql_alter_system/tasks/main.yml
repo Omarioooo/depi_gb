@@ -1,0 +1,59 @@
+####################################################################
+# WARNING: These are designed specifically for Ansible tests       #
+# and should not be used as examples of how to write Ansible roles #
+####################################################################
+
+# Initial CI tests of postgresql_alter_system module
+
+# PostgreSQL 14+ is declared as supported by the module
+- name: Run on PostgreSQL 14 or higher
+  block:
+
+  - name: Test resetting feature
+    include_tasks: test_resetting.yml
+
+  - name: Test params of integer type
+    include_tasks: test_integers.yml
+
+  - name: Test params of type real
+    include_tasks: test_reals.yml
+
+  - name: Test params of string type
+    include_tasks: test_strings.yml
+
+  - name: Test boolean and enum values written in other spellings
+    include_tasks: test_bool_enum_spellings.yml
+
+  - name: Test params of boolean type
+    include_tasks: test_bools.yml
+
+  - name: Test list params with the GUC_LIST_QUOTE flag
+    include_tasks: test_guc_list_quote.yml
+
+  - name: Test params waiting for a restart
+    include_tasks: test_pending_restart.yml
+
+  - name: Test params set for the role the module connects as
+    include_tasks: test_session_overrides.yml
+
+  - name: Test options coverage
+    include_tasks: options_coverage.yml
+
+  # options_coverage.yml preloads pg_stat_statements and restarts PostgreSQL.
+  - name: Test quoted and unquoted dotted configuration parameter names
+    include_tasks: test_parameter_names.yml
+    loop:
+    - pg_stat_statements.track
+    - '"pg_stat_statements.track"'
+    loop_control:
+      loop_var: guc_input
+
+  when: postgres_version_resp.stdout is version('14', '>=')
+
+- name: Run on PostgreSQL 17 or higher
+  block:
+
+  - name: Test params of enum type
+    include_tasks: test_enums.yml
+
+  when: postgres_version_resp.stdout is version('17', '>=')

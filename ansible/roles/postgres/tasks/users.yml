@@ -1,0 +1,14 @@
+---
+- name: Create PostgreSQL service users
+  community.postgresql.postgresql_user:
+    name: "{{ item.owner }}"
+    password: "{{ item.password }}"
+    role_attr_flags: LOGIN
+    login_host: "{{ postgres_host }}"
+    login_port: "{{ postgres_port }}"
+    login_user: "{{ postgres_admin_user }}"
+    login_password: "{{ vault_postgres_admin_password }}"
+    login_db: "{{ postgres_default_db }}"
+    state: present
+  loop: "{{ postgres_databases }}"
+  no_log: true

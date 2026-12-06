@@ -1,0 +1,10 @@
+---
+- name: Keycloak administration
+  hosts: keycloak_servers
+  gather_facts: false
+
+  vars_files:
+    - ../vault/keycloak.yml
+
+  roles:
+    - keycloak

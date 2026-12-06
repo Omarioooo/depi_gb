@@ -1,0 +1,1277 @@
+- name: Test podman_quadlet
+  block:
+    - name: Discover podman version
+      shell: podman version | grep "^Version:" | awk {'print $2'}
+      register: podman_v
+
+    - name: Set podman version fact
+      set_fact:
+        podman_version: "{{ podman_v.stdout | string }}"
+
+    - name: Print podman version
+      debug: var=podman_v.stdout
+
+    - name: Define quadlet user dir
+      set_fact:
+        quadlet_user_dir: "{{ ansible_env.HOME }}/.config/containers/systemd"
+
+    - name: Create temporary directory for single-file quadlet
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: quadlet_single_
+      register: quadlet_single_dir
+
+    - name: Write a simple container quadlet file
+      copy:
+        dest: "{{ quadlet_single_dir.path }}/test-single.container"
+        mode: "0644"
+        content: |
+          [Container]
+          Image=docker.io/library/alpine:latest
+          Exec=/bin/sh -c 'sleep 600'
+
+    - name: Install quadlet from a single file
+      containers.podman.podman_quadlet:
+        state: present
+        src: "{{ quadlet_single_dir.path }}/test-single.container"
+        reload_systemd: true
+      register: install_single
+
+    - name: Assert install_single changed
+      assert:
+        that:
+          - install_single.changed
+
+    - name: Verify quadlet file exists in user dir
+      stat:
+        path: "{{ quadlet_user_dir }}/test-single.container"
+      register: single_stat
+
+    - name: Assert quadlet file present
+      assert:
+        that:
+          - single_stat.stat.exists
+
+    - name: Reinstall quadlet single file should be idempotent
+      containers.podman.podman_quadlet:
+        state: present
+        src: "{{ quadlet_single_dir.path }}/test-single.container"
+        reload_systemd: false
+      register: reinstall_single
+
+    - name: Assert reinstall_single not changed
+      assert:
+        that:
+          - not reinstall_single.changed
+
+    - name: Remove quadlet without suffix (module should resolve)
+      containers.podman.podman_quadlet:
+        state: absent
+        name:
+          - test-single
+      register: rm_no_suffix
+
+    - name: Assert rm_no_suffix changed
+      assert:
+        that:
+          - rm_no_suffix.changed
+
+    - name: Create temporary directory for quadlet application
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: quadlet_app_
+      register: quadlet_app_dir
+
+    - name: Write two quadlet files into application dir
+      copy:
+        dest: "{{ item.dest }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - {
+            dest: "{{ quadlet_app_dir.path }}/app-a.container",
+            content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n",
+          }
+        - {
+            dest: "{{ quadlet_app_dir.path }}/app-b.container",
+            content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n",
+          }
+
+    - name: Install quadlet application (directory)
+      containers.podman.podman_quadlet:
+        state: present
+        src: "{{ quadlet_app_dir.path }}"
+      register: install_app
+
+    - name: Set app name from directory basename
+      set_fact:
+        quadlet_app_name: "{{ quadlet_app_dir.path | basename }}"
+
+    - name: Verify app quadlets installed (podman 6.0+ subdirectory layout)
+      when: podman_version is version('6.0', '>=')
+      block:
+        - name: Stat app files in subdirectory
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/{{ quadlet_app_name }}/app-a.container"
+            - "{{ quadlet_user_dir }}/{{ quadlet_app_name }}/app-b.container"
+          register: app_stats
+
+        - name: Assert app files present (subdirectory)
+          assert:
+            that:
+              - app_stats.results | map(attribute='stat.exists') | list | min
+
+    - name: Verify app quadlets installed (podman < 6.0 flat layout)
+      when: podman_version is version('6.0', '<')
+      block:
+        - name: Stat app files in flat layout
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/app-a.container"
+            - "{{ quadlet_user_dir }}/app-b.container"
+          register: app_stats
+
+        - name: Assert app files present (flat)
+          assert:
+            that:
+              - app_stats.results | map(attribute='stat.exists') | list | min
+
+    - name: Remove one quadlet from the application (should remove whole app)
+      containers.podman.podman_quadlet:
+        state: absent
+        name:
+          - app-a.container
+      register: rm_app_one
+
+    - name: Recreate two standalone quadlets and remove by names list
+      block:
+        - name: Write two standalone quadlets
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - {
+                dest: "{{ quadlet_single_dir.path }}/standalone-a.container",
+                content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n",
+              }
+            - {
+                dest: "{{ quadlet_single_dir.path }}/standalone-b.container",
+                content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n",
+              }
+
+        - name: Install two standalone quadlets
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ item }}"
+          loop:
+            - "{{ quadlet_single_dir.path }}/standalone-a.container"
+            - "{{ quadlet_single_dir.path }}/standalone-b.container"
+
+        - name: Remove both via names list
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - standalone-a.container
+              - standalone-b.container
+          register: rm_both
+
+        - name: Assert removal succeeded and return value structure is correct
+          assert:
+            that:
+              - rm_both.changed
+              - rm_both.quadlets is defined
+              - rm_both.quadlets | length == 2
+              - rm_both.quadlets[0].name in ['standalone-a.container', 'standalone-b.container']
+              - rm_both.quadlets[1].name in ['standalone-a.container', 'standalone-b.container']
+
+    - name: Verify app quadlets removed (podman 6.0+ subdirectory)
+      when: podman_version is version('6.0', '>=')
+      block:
+        - name: Stat app removal paths (subdirectory)
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/{{ quadlet_app_name }}/app-a.container"
+            - "{{ quadlet_user_dir }}/{{ quadlet_app_name }}/app-b.container"
+          register: app_rm_stats
+
+        - name: Assert app files absent (subdirectory)
+          assert:
+            that:
+              - (app_rm_stats.results | map(attribute='stat.exists') | list) | select('equalto', true) | list | length == 0
+
+    - name: Verify app quadlets removed (podman < 6.0 flat)
+      when: podman_version is version('6.0', '<')
+      block:
+        - name: Stat app removal paths (flat)
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/app-a.container"
+            - "{{ quadlet_user_dir }}/app-b.container"
+          register: app_rm_stats
+
+        - name: Assert app files absent (flat)
+          assert:
+            that:
+              - (app_rm_stats.results | map(attribute='stat.exists') | list) | select('equalto', true) | list | length == 0
+
+    - name: Remove non-existent quadlet (should be idempotent)
+      containers.podman.podman_quadlet:
+        state: absent
+        name:
+          - does-not-exist.container
+      register: rm_non_existent
+
+    - name: Assert rm_non_existent succeeded but not changed
+      assert:
+        that:
+          - not rm_non_existent.changed
+
+    # Edge case and negative tests
+    - name: Test invalid src parameter (missing file)
+      containers.podman.podman_quadlet:
+        state: present
+        src: /nonexistent/path/file.container
+      register: invalid_src
+      ignore_errors: true
+
+    - name: Assert invalid src fails appropriately
+      assert:
+        that:
+          - invalid_src is failed
+
+    - name: Test absent state without name or all (should fail)
+      containers.podman.podman_quadlet:
+        state: absent
+      register: absent_missing_args
+      ignore_errors: true
+
+    - name: Assert absent missing args fails
+      assert:
+        that:
+          - absent_missing_args is failed
+          - absent_missing_args.msg is search("must be specified")
+
+    - name: Test force parameter
+      block:
+        - name: Create a quadlet file for force test
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/force-test.container"
+            mode: "0644"
+            content: |
+              [Container]
+              Image=docker.io/library/alpine:latest
+              Exec=/bin/sh -c 'sleep 600'
+
+        - name: Install quadlet for force test
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/force-test.container"
+          register: force_install
+
+        - name: Assert install succeeded
+          assert:
+            that:
+              - force_install.changed
+
+        - name: Remove quadlet with force=false (testing non-default)
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - force-test.container
+            force: false
+          register: rm_no_force
+
+        - name: Assert removal succeeded even without force
+          assert:
+            that:
+              - rm_no_force.changed
+
+    - name: Test files parameter on Podman 5
+      when: podman_version is version('6.0', '<')
+      block:
+        - name: Create main quadlet and additional config file
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - {
+                dest: "{{ quadlet_single_dir.path }}/app-with-config.container",
+                content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n",
+              }
+            - {
+                dest: "{{ quadlet_single_dir.path }}/app.conf",
+                content: "# Configuration file\nkey=value\n",
+              }
+
+        - name: Install quadlet with additional files
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/app-with-config.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/app.conf"
+          register: install_with_files
+
+        - name: Assert install with files succeeded
+          assert:
+            that:
+              - install_with_files.changed
+
+        - name: Reinstall unchanged quadlet with additional files
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/app-with-config.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/app.conf"
+          register: reinstall_with_files
+
+        - name: Assert install with files is idempotent
+          assert:
+            that:
+              - not reinstall_with_files.changed
+
+        - name: Verify both files are installed
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/app-with-config.container"
+            - "{{ quadlet_user_dir }}/app.conf"
+          register: files_stats
+
+        - name: Assert both files present
+          assert:
+            that:
+              - files_stats.results | map(attribute='stat.exists') | list | min
+
+        - name: Remove quadlet with files
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - app-with-config.container
+
+    - name: Test unsupported flat companion layout on Podman 6
+      when: podman_version is version('6.0', '>=')
+      block:
+        - name: Create unsupported flat companion inputs
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - dest: "{{ quadlet_single_dir.path }}/unsupported-companion.container"
+              content: "[Container]\nImage=docker.io/library/alpine:latest\n"
+            - dest: "{{ quadlet_single_dir.path }}/unsupported-companion.conf"
+              content: "key=value\n"
+
+        - name: Try unsupported flat companion install
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/unsupported-companion.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/unsupported-companion.conf"
+          register: unsupported_companion
+          ignore_errors: true
+
+        - name: Assert unsupported layout fails with guidance
+          assert:
+            that:
+              - unsupported_companion is failed
+              - unsupported_companion.msg is search("Use a directory as src")
+
+    - name: Test malformed quadlet file handling
+      block:
+        - name: Create malformed quadlet file
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/malformed.container"
+            mode: "0644"
+            content: |
+              [Container
+              Image=docker.io/library/alpine:latest
+              # Missing closing bracket
+
+        - name: Try to install malformed quadlet
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/malformed.container"
+          register: malformed_install
+          ignore_errors: true
+
+        # Note: Podman may accept malformed files, so we don't assert failure
+        - name: Cleanup malformed quadlet if installed
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - malformed.container
+          ignore_errors: true
+
+    - name: Test update scenario (content change triggers remove+install)
+      block:
+        - name: Create quadlet for update test
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/update-test.container"
+            mode: "0644"
+            content: |
+              [Container]
+              Image=docker.io/library/alpine:latest
+              Exec=/bin/sh -c 'sleep 100'
+
+        - name: Install quadlet for update test
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/update-test.container"
+          register: update_install_first
+
+        - name: Assert first install changed
+          assert:
+            that:
+              - update_install_first.changed
+
+        - name: Modify the quadlet file content
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/update-test.container"
+            mode: "0644"
+            content: |
+              [Container]
+              Image=docker.io/library/alpine:latest
+              Exec=/bin/sh -c 'sleep 200'
+
+        - name: Reinstall modified quadlet (should trigger update)
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/update-test.container"
+          register: update_install_second
+
+        - name: Assert update changed
+          assert:
+            that:
+              - update_install_second.changed
+
+        - name: Read installed file content
+          slurp:
+            src: "{{ quadlet_user_dir }}/update-test.container"
+          register: installed_content
+
+        - name: Assert installed file has updated content
+          assert:
+            that:
+              - "'sleep 200' in (installed_content.content | b64decode)"
+
+        - name: Reinstall same content again (should be idempotent)
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/update-test.container"
+          register: update_install_third
+
+        - name: Assert idempotent after update
+          assert:
+            that:
+              - not update_install_third.changed
+
+        - name: Cleanup update test quadlet
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - update-test.container
+
+    - name: Test update with files parameter
+      when: podman_version is version('6.0', '<')
+      block:
+        - name: Create quadlet and config for files update test
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - {
+                dest: "{{ quadlet_single_dir.path }}/files-update.container",
+                content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n",
+              }
+            - {
+                dest: "{{ quadlet_single_dir.path }}/files-update.conf",
+                content: "# Config v1\nkey=value1\n",
+              }
+
+        - name: Install quadlet with config file
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/files-update.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/files-update.conf"
+          register: files_update_first
+
+        - name: Assert first install changed
+          assert:
+            that:
+              - files_update_first.changed
+
+        - name: Modify the config file only
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/files-update.conf"
+            mode: "0644"
+            content: |
+              # Config v2
+              key=value2
+
+        - name: Reinstall with modified config file
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/files-update.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/files-update.conf"
+          register: files_update_second
+
+        - name: Assert config change triggered update
+          assert:
+            that:
+              - files_update_second.changed
+
+        - name: Read installed config file content
+          slurp:
+            src: "{{ quadlet_user_dir }}/files-update.conf"
+          register: installed_conf_content
+
+        - name: Assert installed config has updated content
+          assert:
+            that:
+              - "'value2' in (installed_conf_content.content | b64decode)"
+
+        - name: Cleanup files update test
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - files-update.container
+
+    - name: Test check mode
+      block:
+        - name: Create quadlet for check mode test
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/check-mode.container"
+            mode: "0644"
+            content: |
+              [Container]
+              Image=docker.io/library/alpine:latest
+              Exec=/bin/sh -c 'sleep 600'
+
+        - name: Install quadlet in check mode
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/check-mode.container"
+          check_mode: true
+          register: check_mode_install
+
+        - name: Assert check mode shows change but doesn't install
+          assert:
+            that:
+              - check_mode_install.changed
+
+        - name: Verify file not actually installed in check mode
+          stat:
+            path: "{{ quadlet_user_dir }}/check-mode.container"
+          register: check_mode_stat
+
+        - name: Assert file not present after check mode
+          assert:
+            that:
+              - not check_mode_stat.stat.exists
+
+        - name: Remove in check mode (should show change)
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - check-mode.container
+          check_mode: true
+          register: check_mode_remove
+
+        - name: Assert check mode remove shows no change (idempotent)
+          assert:
+            that:
+              - not check_mode_remove.changed
+
+        - name: Install quadlet for real to test check mode removal
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/check-mode.container"
+
+        - name: Remove in check mode (should show change now)
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - check-mode.container
+          check_mode: true
+          register: check_mode_remove_existing
+
+        - name: Assert check mode remove existing shows change
+          assert:
+            that:
+              - check_mode_remove_existing.changed
+
+        - name: Verify file still exists after check mode remove
+          stat:
+            path: "{{ quadlet_user_dir }}/check-mode.container"
+          register: check_mode_stat_existing
+
+        - name: Assert file present
+          assert:
+            that:
+              - check_mode_stat_existing.stat.exists
+
+    - name: Test asset removal detection (files removed from install)
+      when: podman_version is version('6.0', '<')
+      block:
+        - name: Create quadlet and config for asset removal test
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - {
+                dest: "{{ quadlet_single_dir.path }}/asset-removal.container",
+                content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n",
+              }
+            - {
+                dest: "{{ quadlet_single_dir.path }}/asset-removal.conf",
+                content: "# Asset config\nkey=value\n",
+              }
+
+        - name: Install quadlet with config file
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/asset-removal.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/asset-removal.conf"
+          register: asset_removal_first
+
+        - name: Assert first install changed
+          assert:
+            that:
+              - asset_removal_first.changed
+
+        - name: Verify both files are installed
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/asset-removal.container"
+            - "{{ quadlet_user_dir }}/asset-removal.conf"
+          register: asset_files_stats
+
+        - name: Assert both files present
+          assert:
+            that:
+              - asset_files_stats.results | map(attribute='stat.exists') | list | min
+
+        - name: Reinstall without the config file (should detect asset removal)
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/asset-removal.container"
+          register: asset_removal_second
+
+        - name: Assert reinstall detected change due to asset removal
+          assert:
+            that:
+              - asset_removal_second.changed
+
+        - name: Verify config file is removed
+          stat:
+            path: "{{ quadlet_user_dir }}/asset-removal.conf"
+          register: asset_conf_stat
+
+        - name: Assert config file removed
+          assert:
+            that:
+              - not asset_conf_stat.stat.exists
+
+        - name: Cleanup asset removal test
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - asset-removal.container
+          ignore_errors: true
+
+    - name: Test .quadlets file install (Podman 6.0+)
+      when: podman_version is version('6.0', '>=')
+      block:
+        - name: Create a .quadlets file with multiple sections
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/webapp.quadlets"
+            mode: "0644"
+            content: |
+              # FileName=web-server
+              [Container]
+              Image=docker.io/library/alpine:latest
+              Exec=/bin/sh -c 'sleep 600'
+              ---
+              # FileName=app-storage
+              [Volume]
+              Label=app=webapp
+
+        - name: Install .quadlets file
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/webapp.quadlets"
+          register: quadlets_install
+
+        - name: Assert .quadlets install changed
+          assert:
+            that:
+              - quadlets_install.changed
+
+        - name: Verify generated quadlet files exist
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/web-server.container"
+            - "{{ quadlet_user_dir }}/app-storage.volume"
+          register: quadlets_stats
+
+        - name: Assert generated files present
+          assert:
+            that:
+              - quadlets_stats.results | map(attribute='stat.exists') | list | min
+
+        - name: Reinstall same .quadlets file
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/webapp.quadlets"
+          register: quadlets_reinstall
+
+        - name: Assert .quadlets pass-through reinstall reports changed
+          assert:
+            that:
+              - quadlets_reinstall.changed
+
+        - name: Modify .quadlets file content
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/webapp.quadlets"
+            mode: "0644"
+            content: |
+              # FileName=web-server
+              [Container]
+              Image=docker.io/library/alpine:latest
+              Exec=/bin/sh -c 'sleep 999'
+              ---
+              # FileName=app-storage
+              [Volume]
+              Label=app=webapp
+
+        - name: Reinstall modified .quadlets file
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/webapp.quadlets"
+          register: quadlets_update
+
+        - name: Assert .quadlets update detected change
+          assert:
+            that:
+              - quadlets_update.changed
+
+        - name: Read installed container file content
+          slurp:
+            src: "{{ quadlet_user_dir }}/web-server.container"
+          register: quadlets_container_content
+
+        - name: Assert container file has updated content
+          assert:
+            that:
+              - "'sleep 999' in (quadlets_container_content.content | b64decode)"
+
+        - name: Cleanup generated .quadlets units explicitly
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - web-server.container
+              - app-storage.volume
+          ignore_errors: true
+
+    - name: Skip .quadlets test notice
+      debug:
+        msg: "Skipping .quadlets test - requires Podman 6.0+ (current: {{ podman_version }})"
+      when: podman_version is version('6.0', '<')
+
+    - name: Test bare name removes all matching suffixes
+      block:
+        - name: Create container and volume quadlets with same bare name
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - dest: "{{ quadlet_single_dir.path }}/multi-suffix.container"
+              content: |
+                [Container]
+                Image=docker.io/library/alpine:latest
+                Exec=/bin/sh -c 'sleep 600'
+            - dest: "{{ quadlet_single_dir.path }}/multi-suffix.volume"
+              content: |
+                [Volume]
+                Label=app=multi-suffix
+
+        - name: Install container quadlet
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/multi-suffix.container"
+
+        - name: Install volume quadlet
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/multi-suffix.volume"
+
+        - name: Verify both quadlets are installed
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/multi-suffix.container"
+            - "{{ quadlet_user_dir }}/multi-suffix.volume"
+          register: multi_suffix_stats
+
+        - name: Assert both files present
+          assert:
+            that:
+              - multi_suffix_stats.results | map(attribute='stat.exists') | list | min
+
+        - name: Remove using bare name without suffix (should remove both)
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - multi-suffix
+          register: rm_multi_suffix
+
+        - name: Assert removal changed
+          assert:
+            that:
+              - rm_multi_suffix.changed
+
+        - name: Verify both quadlets are removed
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/multi-suffix.container"
+            - "{{ quadlet_user_dir }}/multi-suffix.volume"
+          register: multi_suffix_rm_stats
+
+        - name: Assert both files absent after bare name removal
+          assert:
+            that:
+              - not multi_suffix_rm_stats.results[0].stat.exists
+              - not multi_suffix_rm_stats.results[1].stat.exists
+
+        - name: Remove again (should be idempotent)
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - multi-suffix
+          register: rm_multi_suffix_again
+
+        - name: Assert second removal is idempotent
+          assert:
+            that:
+              - not rm_multi_suffix_again.changed
+
+    - name: Test check-mode does not mutate companion files or markers
+      when: podman_version is version('6.0', '<')
+      block:
+        - name: Create quadlet and config for check-mode test
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - dest: "{{ quadlet_single_dir.path }}/checkmode-comp.container"
+              content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n"
+            - dest: "{{ quadlet_single_dir.path }}/checkmode-comp.conf"
+              content: "# config v1\nkey=val1\n"
+
+        - name: Install quadlet with companion file
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/checkmode-comp.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/checkmode-comp.conf"
+
+        - name: Modify the companion config
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/checkmode-comp.conf"
+            mode: "0644"
+            content: "# config v2\nkey=val2\n"
+
+        - name: Reinstall in check_mode (should report changed but not touch files)
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/checkmode-comp.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/checkmode-comp.conf"
+          check_mode: true
+          register: checkmode_comp_result
+
+        - name: Assert check_mode reports change
+          assert:
+            that:
+              - checkmode_comp_result.changed
+
+        - name: Verify installed config file was NOT modified by check_mode
+          slurp:
+            src: "{{ quadlet_user_dir }}/checkmode-comp.conf"
+          register: checkmode_conf_content
+
+        - name: Assert config still has original v1 content
+          assert:
+            that:
+              - "'val1' in (checkmode_conf_content.content | b64decode)"
+
+        - name: Cleanup check-mode companion test
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - checkmode-comp.container
+          ignore_errors: true
+
+    - name: Test state=absent cleans up companion files and markers
+      when: podman_version is version('6.0', '<')
+      block:
+        - name: Create quadlet and config for absent-cleanup test
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - dest: "{{ quadlet_single_dir.path }}/absent-cleanup.container"
+              content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n"
+            - dest: "{{ quadlet_single_dir.path }}/absent-cleanup.conf"
+              content: "# Cleanup test config\n"
+
+        - name: Install quadlet with companion
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/absent-cleanup.container"
+            files:
+              - "{{ quadlet_single_dir.path }}/absent-cleanup.conf"
+
+        - name: Verify companion and container are installed
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/absent-cleanup.container"
+            - "{{ quadlet_user_dir }}/absent-cleanup.conf"
+          register: absent_cleanup_pre_stats
+
+        - name: Assert both files present before absent
+          assert:
+            that:
+              - absent_cleanup_pre_stats.results | map(attribute='stat.exists') | list | min
+
+        - name: Remove with state=absent
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - absent-cleanup.container
+
+        - name: Verify BOTH container and companion are gone
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/absent-cleanup.container"
+            - "{{ quadlet_user_dir }}/absent-cleanup.conf"
+          register: absent_cleanup_post_stats
+
+        - name: Assert both files absent after removal
+          assert:
+            that:
+              - not absent_cleanup_post_stats.results[0].stat.exists
+              - not absent_cleanup_post_stats.results[1].stat.exists
+
+    - name: Test Podman rejects missing FileName in second .quadlets section
+      when: podman_version is version('6.0', '>=')
+      block:
+        - name: Create .quadlets with second section missing FileName
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/bad-noname.quadlets"
+            mode: "0644"
+            content: |
+              # FileName=good-section
+              [Container]
+              Image=docker.io/library/alpine:latest
+              ---
+              [Volume]
+              Label=app=missing-filename
+
+        - name: Try to install .quadlets with missing FileName
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/bad-noname.quadlets"
+          register: bad_noname
+          ignore_errors: true
+
+        - name: Assert failure mentions missing FileName
+          assert:
+            that:
+              - bad_noname is failed
+              - bad_noname.msg is search("FileName")
+
+    - name: Test Podman rejects path separator in .quadlets FileName
+      when: podman_version is version('6.0', '>=')
+      block:
+        - name: Create .quadlets with path separator in FileName
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/bad-path.quadlets"
+            mode: "0644"
+            content: |
+              # FileName=sub/dir
+              [Container]
+              Image=docker.io/library/alpine:latest
+
+        - name: Try to install .quadlets with path in FileName
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/bad-path.quadlets"
+          register: bad_path
+          ignore_errors: true
+
+        - name: Assert failure mentions path separators
+          assert:
+            that:
+              - bad_path is failed
+              - bad_path.msg is search("path")
+
+    - name: Test .quadlets FileName with existing suffix tracks as podman would
+      when: podman_version is version('6.0', '>=')
+      block:
+        - name: Create .quadlets where FileName already has .container suffix
+          copy:
+            dest: "{{ quadlet_single_dir.path }}/doubled.quadlets"
+            mode: "0644"
+            content: |
+              # FileName=web.container
+              [Container]
+              Image=docker.io/library/alpine:latest
+              Exec=/bin/sh -c 'sleep 600'
+
+        - name: Install .quadlets with doubled suffix
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/doubled.quadlets"
+          register: doubled_install
+
+        - name: Assert install succeeded
+          assert:
+            that:
+              - doubled_install.changed
+
+        - name: Verify podman creates web.container.container (doubled)
+          stat:
+            path: "{{ quadlet_user_dir }}/web.container.container"
+          register: doubled_stat
+
+        - name: Assert doubled filename exists (matches podman behavior)
+          assert:
+            that:
+              - doubled_stat.stat.exists
+
+        - name: Reinstall same file through Podman
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_single_dir.path }}/doubled.quadlets"
+          register: doubled_reinstall
+
+        - name: Assert pass-through reinstall reports changed
+          assert:
+            that:
+              - doubled_reinstall.changed
+
+        - name: Cleanup doubled suffix test
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - web.container.container
+          ignore_errors: true
+
+    - name: Test podman_prune volume works on current podman version
+      block:
+        - name: Run volume prune (must not error on v5 or v6)
+          containers.podman.podman_prune:
+            volume: true
+          register: prune_result
+
+        - name: Assert prune succeeded
+          assert:
+            that:
+              - prune_result is not failed
+
+    - name: Test nested subdirectory validation (podman < 6.0 rejects)
+      when: podman_version is version('6.0', '<')
+      block:
+        - name: Create temporary directory for subdir test
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: quadlet_subdir_
+          register: quadlet_subdir_test_dir
+
+        - name: Create a subdirectory inside the app directory
+          file:
+            path: "{{ quadlet_subdir_test_dir.path }}/nested_subdir"
+            state: directory
+
+        - name: Create a quadlet file in the parent directory
+          copy:
+            dest: "{{ quadlet_subdir_test_dir.path }}/test.container"
+            mode: "0644"
+            content: |
+              [Container]
+              Image=docker.io/library/alpine:latest
+              Exec=/bin/sh -c 'sleep 600'
+
+        - name: Create a file in the nested subdirectory
+          copy:
+            dest: "{{ quadlet_subdir_test_dir.path }}/nested_subdir/nested.conf"
+            mode: "0644"
+            content: "# Nested config\n"
+
+        - name: Try to install directory with subdirectory on v5 (should fail)
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_subdir_test_dir.path }}"
+          register: subdir_install_v5
+          ignore_errors: true
+
+        - name: Assert subdir install fails on v5
+          assert:
+            that:
+              - subdir_install_v5 is failed
+              - subdir_install_v5.msg is search("nested") or subdir_install_v5.msg is search("subdirector")
+
+    - name: Test nested subdirectory install (podman 6.0+ accepts)
+      when: podman_version is version('6.0', '>=')
+      block:
+        - name: Create temporary directory for nested v6 test
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: quadlet_nested_v6_
+          register: quadlet_nested_v6_dir
+
+        - name: Create a nested subdirectory
+          file:
+            path: "{{ quadlet_nested_v6_dir.path }}/conf.d"
+            state: directory
+
+        - name: Create quadlet files at various levels
+          copy:
+            dest: "{{ item.dest }}"
+            mode: "0644"
+            content: "{{ item.content }}"
+          loop:
+            - dest: "{{ quadlet_nested_v6_dir.path }}/app.container"
+              content: "[Container]\nImage=docker.io/library/alpine:latest\nExec=/bin/sh -c 'sleep 600'\n"
+            - dest: "{{ quadlet_nested_v6_dir.path }}/conf.d/extra.conf"
+              content: "# Nested config\nkey=value\n"
+
+        - name: Install directory with nested subdirectory on v6
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_nested_v6_dir.path }}"
+          register: nested_v6_install
+
+        - name: Assert nested install succeeded
+          assert:
+            that:
+              - nested_v6_install.changed
+
+        - name: Set nested app name
+          set_fact:
+            nested_v6_app_name: "{{ quadlet_nested_v6_dir.path | basename }}"
+
+        - name: Verify nested files exist in app subdirectory
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ quadlet_user_dir }}/{{ nested_v6_app_name }}/app.container"
+            - "{{ quadlet_user_dir }}/{{ nested_v6_app_name }}/conf.d/extra.conf"
+          register: nested_v6_stats
+
+        - name: Assert nested files present
+          assert:
+            that:
+              - nested_v6_stats.results | map(attribute='stat.exists') | list | min
+
+        - name: Reinstall nested directory (should be idempotent)
+          containers.podman.podman_quadlet:
+            state: present
+            src: "{{ quadlet_nested_v6_dir.path }}"
+          register: nested_v6_reinstall
+
+        - name: Assert nested reinstall is idempotent
+          assert:
+            that:
+              - not nested_v6_reinstall.changed
+
+        - name: Remove nested app by application name
+          containers.podman.podman_quadlet:
+            state: absent
+            name:
+              - "{{ nested_v6_app_name }}"
+          register: nested_v6_rm
+
+        - name: Assert app removal succeeded
+          assert:
+            that:
+              - nested_v6_rm.changed
+
+        - name: Verify app directory is gone
+          stat:
+            path: "{{ quadlet_user_dir }}/{{ nested_v6_app_name }}"
+          register: nested_v6_rm_stat
+
+        - name: Assert app directory absent
+          assert:
+            that:
+              - not nested_v6_rm_stat.stat.exists
+
+  always:
+    - name: Cleanup all installed quadlets
+      containers.podman.podman_quadlet:
+        state: absent
+        all: true
+      ignore_errors: true
+
+    - name: Remove leftover files not managed by podman quadlet rm
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ quadlet_user_dir }}/app.conf"
+        - "{{ quadlet_user_dir }}/files-update.conf"
+        - "{{ quadlet_user_dir }}/asset-removal.conf"
+        - "{{ quadlet_user_dir }}/checkmode-comp.conf"
+        - "{{ quadlet_user_dir }}/absent-cleanup.conf"
+      ignore_errors: true
+
+    - name: Verify cleanup - quadlet files should be removed from filesystem
+      stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ quadlet_user_dir }}/test-single.container"
+        - "{{ quadlet_user_dir }}/force-test.container"
+        - "{{ quadlet_user_dir }}/app-with-config.container"
+        - "{{ quadlet_user_dir }}/update-test.container"
+        - "{{ quadlet_user_dir }}/files-update.container"
+        - "{{ quadlet_user_dir }}/asset-removal.container"
+        - "{{ quadlet_user_dir }}/web-server.container"
+        - "{{ quadlet_user_dir }}/app-storage.volume"
+        - "{{ quadlet_user_dir }}/multi-suffix.container"
+        - "{{ quadlet_user_dir }}/multi-suffix.volume"
+        - "{{ quadlet_user_dir }}/checkmode-comp.container"
+        - "{{ quadlet_user_dir }}/absent-cleanup.container"
+        - "{{ quadlet_user_dir }}/sect-web.container"
+        - "{{ quadlet_user_dir }}/sect-db.volume"
+      register: cleanup_stats
+      ignore_errors: true
+
+    - name: Assert all test files removed from filesystem
+      assert:
+        that:
+          - (cleanup_stats.results | map(attribute='stat.exists') | list) | select('equalto', true) | list | length == 0
+        quiet: true
+      ignore_errors: true

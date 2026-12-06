@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Ensure that the cron is set up
+  hosts: all
+  tasks:
+  # set_fact, not play vars: the role run clears the facts these depend on
+    - name: Set the aide binary and database paths for this platform
+      set_fact:
+        __test_aide_bin: "{{ '/usr/bin/aide' if ansible_facts['os_family'] == 'Suse' else '/usr/sbin/aide' }}"
+        __test_aide_db: "{{ '/var/lib/aide/aide.db' if ansible_facts['os_family'] == 'Suse' else '/var/lib/aide/aide.db.gz' }}"
+
+  # The custom configuration reports to a directory not every aide package ships
+    - name: Ensure the report directory exists
+      file:
+        path: /var/log/aide
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Determine if system is ostree and set flag
+      when: not __aide_is_ostree is defined
+      block:
+        - name: Check if system is ostree
+          stat:
+            path: /run/ostree-booted
+          register: __ostree_booted_stat
+
+        - name: Set flag to indicate system is ostree
+          set_fact:
+            __aide_is_ostree: "{{ __ostree_booted_stat.stat.exists }}"
+
+    - name: Install the package that provides /etc/crontab
+      package:
+        name: "{{ 'cron' if ansible_facts['os_family'] == 'Suse' else 'crontabs' }}"
+        state: present
+        use: "{{ (__aide_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+
+    - name: Create tempfile for crontab backup
+      tempfile:
+        prefix: aide_
+        suffix: _crontab
+      register: __aide_crontab_backup
+
+    - name: Backup crontab
+      copy:
+        src: /etc/crontab
+        dest: "{{ __aide_crontab_backup.path }}"
+        remote_src: true
+        mode: preserve
+
+  # Record the AIDE database state before the first role run, so that
+  # the cleanup can return the host to it
+    - name: Check if the AIDE database exists before the test
+      stat:
+        path: "{{ __test_aide_db }}"
+      register: __aide_db_orig_stat
+
+    - name: Create tempfile for the original AIDE database
+      tempfile:
+        prefix: aide_
+        suffix: _db_orig
+      register: __aide_db_orig_backup
+      when: __aide_db_orig_stat.stat.exists
+
+    - name: Backup the original AIDE database
+      copy:
+        src: "{{ __test_aide_db }}"
+        dest: "{{ __aide_db_orig_backup.path }}"
+        remote_src: true
+        mode: preserve
+      register: __aide_db_orig_backup_copy
+      when: __aide_db_orig_stat.stat.exists
+
+    - name: Run tests
+      block:
+        - name: Run the role and set up cron
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            aide_init: true
+            aide_cron_check: true
+            aide_cron_interval: "0 12 * * *"
+
+        - name: Check file content
+          ansible.builtin.lineinfile:
+            path: /etc/crontab
+            regexp: "^.* root {{ __test_aide_bin }} --check"
+            line: "0 12 * * * root {{ __test_aide_bin }} --check"
+            state: present
+          register: result
+          failed_when: result is changed
+
+        - name: Run aide --check
+          ansible.builtin.command:
+            cmd: "{{ __test_aide_bin }} --check"
+          register: __aide_check_result
+          changed_when: false
+          failed_when: false
+
+      # exit codes 1-7 mean differences were found, 14 and higher mean error
+        - name: Check that AIDE does not report /etc/crontab as changed
+          ansible.builtin.assert:
+            that:
+              - __aide_check_result.rc <= 7
+              - "'/etc/crontab' not in __aide_check_result.stdout"
+
+      # Keep the existing database, check it and change cron in one run.
+      # AIDE watches only /etc/crontab here, so the check result depends
+      # only on when the role changes cron: it must be after the check.
+      # The role has installed AIDE by now, so /etc/aide.conf exists
+        - name: Create tempfile for AIDE config backup
+          tempfile:
+            prefix: aide_
+            suffix: _conf
+          register: __aide_conf_backup
+
+        - name: Backup AIDE config
+          copy:
+            src: /etc/aide.conf
+            dest: "{{ __aide_conf_backup.path }}"
+            remote_src: true
+            mode: preserve
+          register: __aide_conf_backup_copy
+
+        - name: Check if the AIDE database exists
+          stat:
+            path: "{{ __test_aide_db }}"
+          register: __aide_db_stat
+
+        - name: Create tempfile for AIDE database backup
+          tempfile:
+            prefix: aide_
+            suffix: _db
+          register: __aide_db_backup
+
+        - name: Backup AIDE database
+          copy:
+            src: "{{ __test_aide_db }}"
+            dest: "{{ __aide_db_backup.path }}"
+            remote_src: true
+            mode: preserve
+          register: __aide_db_backup_copy
+          when: __aide_db_stat.stat.exists
+
+        - name: Create the database with an AIDE config that watches only /etc/crontab
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            aide_config_template: files/aide-crontab-only.conf.j2
+            aide_init: true
+            aide_cron_check: true
+            aide_cron_interval: "0 12 * * *"
+
+        - name: Run the role with the existing database, check it and change cron
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            aide_config_template: files/aide-crontab-only.conf.j2
+            aide_check: true
+            aide_cron_check: true
+            aide_cron_interval: "0 6 * * *"
+
+        - name: Read /etc/crontab
+          ansible.builtin.slurp:
+            src: /etc/crontab
+          register: __aide_crontab_content
+
+        - name: Check that cron was changed
+          ansible.builtin.assert:
+            that:
+              - >-
+                ('0 6 * * * root ' ~ __test_aide_bin ~ ' --check') in
+                (__aide_crontab_content.content | b64decode).splitlines()
+
+        - name: Restore the AIDE config
+          copy:
+            src: "{{ __aide_conf_backup.path }}"
+            dest: /etc/aide.conf
+            remote_src: true
+            mode: preserve
+
+        - name: Restore the AIDE database
+          copy:
+            src: "{{ __aide_db_backup.path }}"
+            dest: "{{ __test_aide_db }}"
+            remote_src: true
+            mode: preserve
+          when: __aide_db_backup_copy is not skipped
+
+        - name: Set cron back to the first interval
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            aide_cron_check: true
+            aide_cron_interval: "0 12 * * *"
+
+        - name: Run the role and and do not touch cron
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            aide_cron_interval: "0 1 * * *"
+
+        - name: Ensure file is not changed
+          ansible.builtin.lineinfile:
+            path: /etc/crontab
+            regexp: "^.* root {{ __test_aide_bin }} --check"
+            line: "0 12 * * * root {{ __test_aide_bin }} --check"
+            state: present
+          register: result
+          failed_when: result is changed
+
+        - name: Run the role and disable cron
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          vars:
+            aide_cron_check: false
+
+        - name: Ensure aide cron is removed
+          ansible.builtin.lineinfile:
+            path: /etc/crontab
+            regexp: "^.* root {{ __test_aide_bin }} --check"
+            line: "0 12 * * * root {{ __test_aide_bin }} --check"
+            state: present
+          register: result
+          failed_when: not result is changed
+
+      always:
+        - name: Restore crontab
+          copy:
+            src: "{{ __aide_crontab_backup.path }}"
+            dest: /etc/crontab
+            remote_src: true
+            mode: preserve
+
+        - name: Delete tempfile
+          file:
+            path: "{{ __aide_crontab_backup.path }}"
+            state: absent
+
+        - name: Restore AIDE config
+          copy:
+            src: "{{ __aide_conf_backup.path }}"
+            dest: /etc/aide.conf
+            remote_src: true
+            mode: preserve
+          when:
+            - __aide_conf_backup_copy is defined
+            - __aide_conf_backup_copy is succeeded
+          tags: tests::cleanup
+
+        - name: Delete AIDE config tempfile
+          file:
+            path: "{{ __aide_conf_backup.path }}"
+            state: absent
+          when: __aide_conf_backup.path is defined
+          tags: tests::cleanup
+
+        - name: Restore the original AIDE database
+          copy:
+            src: "{{ __aide_db_orig_backup.path }}"
+            dest: "{{ __test_aide_db }}"
+            remote_src: true
+            mode: preserve
+          when:
+            - __aide_db_orig_backup_copy is defined
+            - __aide_db_orig_backup_copy is not skipped
+            - __aide_db_orig_backup_copy is succeeded
+          tags: tests::cleanup
+
+        - name: Remove the AIDE database created by the test
+          file:
+            path: "{{ __test_aide_db }}"
+            state: absent
+          when: not __aide_db_orig_stat.stat.exists
+          tags: tests::cleanup
+
+        - name: Delete AIDE database tempfile
+          file:
+            path: "{{ __aide_db_backup.path }}"
+            state: absent
+          when: __aide_db_backup.path is defined
+          tags: tests::cleanup
+
+        - name: Delete original AIDE database tempfile
+          file:
+            path: "{{ __aide_db_orig_backup.path }}"
+            state: absent
+          when: __aide_db_orig_backup.path is defined
+          tags: tests::cleanup

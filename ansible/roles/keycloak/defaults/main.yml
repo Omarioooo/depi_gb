@@ -1,0 +1,56 @@
+---
+keycloak_url: "http://localhost:8180"
+
+# Keycloak admin
+admin_client_id: "admin-cli"  # noqa: var-naming[no-role-prefix]
+keycloak_admin_user: "admin"
+
+# Realm configuration.
+realm_name: inventory-realm  # noqa: var-naming[no-role-prefix]
+realm_display_name: Inventory  # noqa: var-naming[no-role-prefix]
+
+# No password policy is configured in inventory-realm.
+realm_password_policy: ""  # noqa: var-naming[no-role-prefix]
+
+# Clients configuration.
+app_admin_client_id: inventory-admin-client  # noqa: var-naming[no-role-prefix]
+app_client_id: "inventory-client"  # noqa: var-naming[no-role-prefix]
+
+# Audience expected by the Auth Service.
+app_audience: "inventory-app"  # noqa: var-naming[no-role-prefix]
+
+# Custom realm roles
+keycloak_realm_roles:
+  - staff
+  - system_administrator
+
+# realm-management client roles required.
+keycloak_admin_client_realm_management_roles:
+  - view-users
+  - manage-users
+  - query-users
+  - view-realm
+  - manage-realm
+
+# Default scopes for the admin API client.
+keycloak_admin_client_default_scopes:
+  - service_account
+  - web-origins
+  - acr
+  - roles
+  - profile
+  - basic
+  - email
+  - kc-admin-api
+
+# system admin user
+keycloak_system_admin_username: sys_admin
+keycloak_system_admin_first_name: admin
+keycloak_system_admin_last_name: admin
+keycloak_system_admin_email: sys_admin@gmail.com
+
+# Runtime Auth Service settings. After provisioning, the generated client IDs
+# and secrets are written to the untracked .env that Docker Compose reads.
+# Set keycloak_sync_auth_env to false to skip writing them.
+keycloak_auth_env_file: "{{ playbook_dir }}/../../.env"
+keycloak_sync_auth_env: true

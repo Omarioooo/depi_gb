@@ -1,0 +1,66 @@
+---
+- name: Get inventory admin client
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId={{ app_admin_client_id }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: admin_client
+  no_log: true
+
+- name: Get realm-management client
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId=realm-management"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: realm_management
+  no_log: true
+
+- name: Get admin client service account
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ admin_client.json[0].id }}/service-account-user"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: service_account
+  no_log: true
+
+- name: Get requested realm-management roles
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ realm_management.json[0].id }}/roles"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: available_roles
+  no_log: true
+
+- name: Get current service account roles
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/users/{{ service_account.json.id }}/role-mappings/clients/{{ realm_management.json[0].id }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: current_roles
+  no_log: true
+
+- name: Find missing admin roles
+  ansible.builtin.set_fact:
+    missing_roles: "{{ available_roles.json | selectattr('name', 'in', keycloak_admin_client_realm_management_roles) | rejectattr('name', 'in', current_roles.json | map(attribute='name') | list) | list }}"
+
+- name: Grant missing roles to admin service account
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/users/{{ service_account.json.id }}/role-mappings/clients/{{ realm_management.json[0].id }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    body_format: json
+    body: "{{ missing_roles }}"
+    status_code: 204
+  when: missing_roles | length > 0
+  no_log: true

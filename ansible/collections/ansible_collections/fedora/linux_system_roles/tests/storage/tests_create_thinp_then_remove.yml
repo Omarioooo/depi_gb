@@ -1,0 +1,170 @@
+---
+- name: Test create thin pool and remove
+  hosts: all
+  become: true
+  vars:
+    storage_safe_mode: false
+    storage_use_partitions: true
+    mount_location1: '/opt/test1'
+    mount_location2: '/opt/test2'
+    mount_location3: '/opt/test3'
+    volume1_size: '3g'
+    volume2_size: '4g'
+    __storage_max_return: 3
+    __storage_match_sector_size: true
+  tasks:
+    - name: Prep storage role and discover unused disks
+      ansible.builtin.include_tasks: tasks/setup.yml
+
+  # NOTE: This must be a fact (not a lazily evaluated expression at the
+  # point of use) because it is referenced by a task that runs after
+  # "Clear facts", by which point the role's own argument spec
+  # validation (which runs before ansible_facts is regathered) would
+  # otherwise fail trying to template this value.
+    - name: Determine file system type to change thinlv to
+      ansible.builtin.set_fact:
+        thinlv_fs_type_after: "{{ (ansible_facts['distribution'] == 'RedHat' and ansible_facts['distribution_major_version'] == '6') | ternary('ext4', 'xfs') }}"
+
+    - name: Create a thinpool device
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: vg1
+            disks: "{{ unused_disks }}"
+            type: lvm
+            state: present
+            volumes:
+              - name: lv1
+                thin_pool_name: tpool1
+                thin_pool_size: '10g'
+                size: "{{ volume1_size }}"
+                thin: true
+                mount_point: "{{ mount_location1 }}"
+
+    - name: Verify role results
+      include_tasks: verify-role-results.yml
+
+    - name: Repeat previous invocation to verify idempotence
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: vg1
+            disks: "{{ unused_disks }}"
+            type: lvm
+            volumes:
+              - name: lv1
+                thin_pool_name: tpool1
+                thin_pool_size: '10g'
+                size: "{{ volume1_size }}"
+                thin: true
+                mount_point: "{{ mount_location1 }}"
+
+    - name: Verify role results - 2
+      include_tasks: verify-role-results.yml
+
+    - name: Change thinlv fs type
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: vg1
+            disks: "{{ unused_disks }}"
+            type: lvm
+            volumes:
+              - name: lv1
+                thin_pool_name: tpool1
+                thin: true
+                fs_type: "{{ thinlv_fs_type_after }}"
+
+    - name: Verify role results - 3
+      include_tasks: verify-role-results.yml
+
+    - name: Create new LV under existing thinpool
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: vg1
+            disks: "{{ unused_disks }}"
+            type: lvm
+            volumes:
+              - name: lv2
+                thin_pool_name: tpool1
+                size: "{{ volume2_size }}"
+                thin: true
+                mount_point: "{{ mount_location2 }}"
+
+    - name: Verify role results - 4
+      include_tasks: verify-role-results.yml
+
+    - name: Remove existing LV under existing thinpool
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: vg1
+            disks: "{{ unused_disks }}"
+            type: lvm
+            volumes:
+              - name: lv2
+                thin_pool_name: tpool1
+                thin: true
+                mount_point: "{{ mount_location2 }}"
+                state: absent
+
+    - name: Verify role results - 5
+      include_tasks: verify-role-results.yml
+
+    - name: Cleanup
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: vg1
+            disks: "{{ unused_disks }}"
+            type: lvm
+            state: absent
+            volumes:
+              - name: lv1
+                thin_pool_name: tpool1
+                thin_pool_size: '10g'
+                size: "{{ volume1_size }}"
+                thin: true
+                mount_point: "{{ mount_location1 }}"
+
+    - name: Verify role results - 6
+      include_tasks: verify-role-results.yml
+
+    - name: Create a thinpool device using percentages
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: vg1
+            disks: "{{ unused_disks }}"
+            type: lvm
+            state: present
+            volumes:
+              - name: lv1
+                thin_pool_name: tpool1
+                thin_pool_size: '100%'
+                size: "100%"
+                thin: true
+                mount_point: "{{ mount_location1 }}"
+
+    - name: Verify role results - 7
+      include_tasks: verify-role-results.yml
+
+    - name: Cleanup - 2
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: vg1
+            disks: "{{ unused_disks }}"
+            type: lvm
+            state: absent
+            volumes:
+              - name: lv1
+                thin_pool_name: tpool1
+                thin_pool_size: '10g'
+                size: "{{ volume1_size }}"
+                thin: true
+                mount_point: "{{ mount_location1 }}"
+
+    - name: Verify role results - 8
+      include_tasks: verify-role-results.yml

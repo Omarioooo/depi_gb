@@ -1,0 +1,187 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Verify invalid parameters are rejected
+  hosts: all
+  vars:
+    __invalid_input_failure_messages: >-
+      {{ ([ansible_failed_result.msg | default('') | string,
+           ansible_failed_result.msg.msg | default('') | string]
+          + (ansible_failed_result.results | default([])
+             | map(attribute='msg') | map('default', '') | list))
+         | join(' ') }}
+  tasks:
+    - name: Run invalid input tests
+      block:
+      # ====================================================
+      # Section 1: Verify role works with valid defaults
+      # ====================================================
+        - name: Run role with valid defaults
+          ansible.builtin.include_tasks: tasks/run_role_with_clear_facts.yml
+
+      # ====================================================
+      # Section 2: argument_specs validation (Ansible 2.11+)
+      # ====================================================
+        - name: Run argument specs validation tests
+          when: ansible_version.full is version('2.11', '>=')
+          block:
+            - name: Argument specs reject non-boolean tlog_use_sssd
+              block:
+                - name: Run role with non-boolean tlog_use_sssd
+                  ansible.builtin.include_tasks: tasks/run_role_with_clear_facts.yml
+                  vars:
+                    tlog_use_sssd: not_a_bool
+              rescue:
+                - name: Mark invalid tlog_use_sssd type rejected
+                  ansible.builtin.set_fact:
+                    __invalid_input_use_sssd_type_failed: true
+                  when: >-
+                    "argument 'tlog_use_sssd'" in
+                    __invalid_input_failure_messages and
+                    'convert to bool' in __invalid_input_failure_messages
+
+            - name: Assert invalid tlog_use_sssd type was rejected
+              ansible.builtin.assert:
+                that:
+                  - __invalid_input_use_sssd_type_failed | default(false)
+                fail_msg: >-
+                  argument_specs should reject tlog_use_sssd when given
+                  a non-boolean value
+
+            - name: Argument specs reject invalid tlog_scope_sssd choice
+              block:
+                - name: Run role with invalid tlog_scope_sssd value
+                  ansible.builtin.include_tasks: tasks/run_role_with_clear_facts.yml
+                  vars:
+                    tlog_scope_sssd: invalid_scope
+              rescue:
+                - name: Mark invalid tlog_scope_sssd choice rejected
+                  ansible.builtin.set_fact:
+                    __invalid_input_scope_sssd_choice_failed: true
+                  when: >-
+                    'value of tlog_scope_sssd must be one of' in
+                    __invalid_input_failure_messages and
+                    'got: invalid_scope' in __invalid_input_failure_messages
+
+            - name: Assert invalid tlog_scope_sssd choice was rejected
+              ansible.builtin.assert:
+                that:
+                  - __invalid_input_scope_sssd_choice_failed | default(false)
+                fail_msg: >-
+                  argument_specs should reject tlog_scope_sssd value
+                  'invalid_scope'
+
+      # ====================================================
+      # Section 3: assert_role_vars validation (all versions)
+      # ====================================================
+
+        - name: Assert rejects non-list type for tlog_users_sssd
+          block:
+            - name: Run role with string instead of list for tlog_users_sssd
+              ansible.builtin.include_tasks: tasks/run_role_with_clear_facts.yml
+              vars:
+                tlog_users_sssd: testuser
+          rescue:
+            - name: Mark non-list tlog_users_sssd rejected
+              ansible.builtin.set_fact:
+                __invalid_input_users_sssd_type_failed: true
+              when: >-
+                'List parameters must be of type list' in
+                __invalid_input_failure_messages and
+                ('tlog_users_sssd=str' in __invalid_input_failure_messages or
+                 'tlog_users_sssd=AnsibleUnicode'
+                 in __invalid_input_failure_messages)
+
+        - name: Assert non-list tlog_users_sssd was rejected
+          ansible.builtin.assert:
+            that:
+              - __invalid_input_users_sssd_type_failed | default(false)
+            fail_msg: >-
+              assert_role_vars should reject tlog_users_sssd when given
+              a string instead of a list
+
+        - name: Assert rejects integer type for tlog_groups_sssd
+          block:
+            - name: Run role with integer instead of list for tlog_groups_sssd
+              ansible.builtin.include_tasks: tasks/run_role_with_clear_facts.yml
+              vars:
+                tlog_groups_sssd: 123
+          rescue:
+            - name: Mark integer tlog_groups_sssd rejected
+              ansible.builtin.set_fact:
+                __invalid_input_groups_sssd_int_failed: true
+              when: >-
+                'List parameters must be of type list' in
+                __invalid_input_failure_messages and
+                'tlog_groups_sssd=int' in __invalid_input_failure_messages
+
+        - name: Assert integer tlog_groups_sssd was rejected
+          ansible.builtin.assert:
+            that:
+              - __invalid_input_groups_sssd_int_failed | default(false)
+            fail_msg: >-
+              assert_role_vars should reject tlog_groups_sssd when given
+              an integer instead of a list
+
+        - name: Assert rejects scope some with no users or groups
+          block:
+            - name: Run role with scope some and empty user/group lists
+              ansible.builtin.include_tasks: tasks/run_role_with_clear_facts.yml
+              vars:
+                tlog_scope_sssd: some
+                tlog_users_sssd: []
+                tlog_groups_sssd: []
+          rescue:
+            - name: Mark scope some without users/groups rejected
+              ansible.builtin.set_fact:
+                __invalid_input_scope_some_empty_failed: true
+              when: >-
+                "tlog_scope_sssd is 'some' but neither tlog_users_sssd nor"
+                in __invalid_input_failure_messages and
+                'no sessions will be recorded'
+                in __invalid_input_failure_messages
+
+        - name: Assert scope some with no users/groups was rejected
+          ansible.builtin.assert:
+            that:
+              - __invalid_input_scope_some_empty_failed | default(false)
+            fail_msg: >-
+              assert_role_vars should reject tlog_scope_sssd 'some' when
+              neither tlog_users_sssd nor tlog_groups_sssd is specified
+
+        - name: Assert rejects exclude lists when scope is not all
+          block:
+            - name: Run role with exclude users and scope some
+              ansible.builtin.include_tasks: tasks/run_role_with_clear_facts.yml
+              vars:
+                tlog_scope_sssd: some
+                tlog_users_sssd:
+                  - testuser
+                tlog_exclude_users_sssd:
+                  - otheruser
+          rescue:
+            - name: Mark exclude with wrong scope rejected
+              ansible.builtin.set_fact:
+                __invalid_input_exclude_wrong_scope_failed: true
+              when: >-
+                'tlog_exclude_users_sssd and tlog_exclude_groups_sssd are only'
+                in __invalid_input_failure_messages and
+                "tlog_scope_sssd='some'" in __invalid_input_failure_messages
+
+        - name: Assert exclude lists with wrong scope was rejected
+          ansible.builtin.assert:
+            that:
+              - __invalid_input_exclude_wrong_scope_failed | default(false)
+            fail_msg: >-
+              assert_role_vars should reject tlog_exclude_users_sssd
+              when tlog_scope_sssd is not 'all'
+
+      always:
+        - name: Clear test facts
+          ansible.builtin.set_fact:
+            __invalid_input_use_sssd_type_failed: null
+            __invalid_input_scope_sssd_choice_failed: null
+            __invalid_input_users_sssd_type_failed: null
+            __invalid_input_groups_sssd_int_failed: null
+            __invalid_input_scope_some_empty_failed: null
+            __invalid_input_exclude_wrong_scope_failed: null
+          tags: tests::cleanup

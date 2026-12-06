@@ -1,0 +1,19 @@
+---
+- name: Create or update Keycloak realm
+  middleware_automation.keycloak.keycloak_realm:
+    auth_keycloak_url: "{{ keycloak_url }}"
+    token: "{{ keycloak_token }}"
+    id: "{{ realm_name }}"
+    realm: "{{ realm_name }}"
+    display_name: "{{ realm_display_name }}"
+    enabled: true
+    ssl_required: external
+    login_with_email_allowed: true
+    duplicate_emails_allowed: false
+    edit_username_allowed: false
+    brute_force_protected: true
+    failure_factor: 5
+    max_failure_wait_seconds: 900
+    password_policy: "{{ realm_password_policy }}"
+    state: present
+  no_log: true

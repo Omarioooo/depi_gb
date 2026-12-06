@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Assert rhc_baseurl is null or a string
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_baseurl is none)
+        or rhc_baseurl is string
+    fail_msg: >-
+      rhc_baseurl must be null or a string,
+      got {{ rhc_baseurl | type_debug }}
+  when: rhc_baseurl is defined
+
+- name: Assert rhc_organization is null or a string
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_organization is none)
+        or rhc_organization is string
+    fail_msg: >-
+      rhc_organization must be null or a string,
+      got {{ rhc_organization | type_debug }}
+  when: rhc_organization is defined
+
+- name: Assert rhc_auth does not specify both login and activation_keys
+  ansible.builtin.assert:
+    that:
+      - not ('login' in rhc_auth and 'activation_keys' in rhc_auth)
+    fail_msg: >-
+      rhc_auth must specify either login or activation_keys, not both
+  when: rhc_auth is mapping
+
+- name: Assert rhc_organization is set when using activation_keys
+  ansible.builtin.assert:
+    that:
+      - (rhc_organization | default('') or '') | length > 0
+    fail_msg: >-
+      rhc_organization is required when rhc_auth.activation_keys is set
+  when:
+    - rhc_state | d('present') in ['present', 'reconnect']
+    - "'activation_keys' in rhc_auth"
+
+- name: Assert rhc_proxy has only state when state is absent
+  ansible.builtin.assert:
+    that:
+      - rhc_proxy.keys() | list | difference(['state']) | length == 0
+    fail_msg: >-
+      rhc_proxy must contain only state when state is absent,
+      got keys {{ rhc_proxy.keys() | list | join(', ') }}
+  when:
+    - rhc_proxy is mapping
+    - rhc_proxy.state | d('') == 'absent'
+
+- name: Assert rhc_release is null, string, number, or a dictionary
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_release is none)
+        or rhc_release is string
+        or ((rhc_release | type_debug) in ['int', 'float'])
+        or rhc_release is mapping
+    fail_msg: >-
+      rhc_release must be null, a string, a number, or a dictionary,
+      got {{ rhc_release | type_debug }}
+  when: rhc_release is defined
+
+- name: Assert rhc_insights.ansible_host is null, string, or a dictionary
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_insights.ansible_host is none)
+        or rhc_insights.ansible_host is string
+        or rhc_insights.ansible_host is mapping
+    fail_msg: >-
+      rhc_insights.ansible_host must be null, a string, or a dictionary,
+      got {{ rhc_insights.ansible_host | type_debug }}
+  when: rhc_insights.ansible_host is defined
+
+- name: Assert rhc_insights.display_name is null or a string
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_insights.display_name is none)
+        or rhc_insights.display_name is string
+    fail_msg: >-
+      rhc_insights.display_name must be null or a string,
+      got {{ rhc_insights.display_name | type_debug }}
+  when: rhc_insights.display_name is defined
+
+- name: Assert rhc_insights.tags is null or a dictionary
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_insights.tags is none)
+        or rhc_insights.tags is mapping
+    fail_msg: >-
+      rhc_insights.tags must be null or a dictionary,
+      got {{ rhc_insights.tags | type_debug }}
+  when: rhc_insights.tags is defined
+
+- name: Assert rhc_repo_ca_cert is null or a string
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_repo_ca_cert is none)
+        or rhc_repo_ca_cert is string
+    fail_msg: >-
+      rhc_repo_ca_cert must be null or a string,
+      got {{ rhc_repo_ca_cert | type_debug }}
+  when: rhc_repo_ca_cert is defined
+
+- name: Assert rhc_repo_ca_cert_src is null or a string
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_repo_ca_cert_src is none)
+        or rhc_repo_ca_cert_src is string
+    fail_msg: >-
+      rhc_repo_ca_cert_src must be null or a string,
+      got {{ rhc_repo_ca_cert_src | type_debug }}
+  when: rhc_repo_ca_cert_src is defined
+
+- name: Assert rhc_repo_ca_cert_content is null or a string
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rhc_repo_ca_cert_content is none)
+        or rhc_repo_ca_cert_content is string
+    fail_msg: >-
+      rhc_repo_ca_cert_content must be null or a string,
+      got {{ rhc_repo_ca_cert_content | type_debug }}
+  when: rhc_repo_ca_cert_content is defined
+
+- name: Assert rhc_repo_ca_cert_src and rhc_repo_ca_cert_content are not both set
+  ansible.builtin.assert:
+    that:
+      - >-
+        not (
+          (rhc_repo_ca_cert_src is defined
+           and rhc_repo_ca_cert_src is not none
+           and rhc_repo_ca_cert_src | length > 0)
+          and (rhc_repo_ca_cert_content is defined
+               and rhc_repo_ca_cert_content is not none
+               and rhc_repo_ca_cert_content | length > 0)
+        )
+    fail_msg: >-
+      rhc_repo_ca_cert_src and rhc_repo_ca_cert_content cannot both
+      be specified
+
+- name: Assert fetching the Satellite CA certificate is exclusive with other sources
+  ansible.builtin.assert:
+    that:
+      - >-
+        rhc_repo_ca_cert_src is not defined or rhc_repo_ca_cert_src is none
+        or rhc_repo_ca_cert_src | length == 0
+      - >-
+        rhc_repo_ca_cert_content is not defined
+        or rhc_repo_ca_cert_content is none
+        or rhc_repo_ca_cert_content | length == 0
+    fail_msg: >-
+      rhc_repo_ca_cert_fetch_from_satellite cannot be combined with
+      rhc_repo_ca_cert_src or rhc_repo_ca_cert_content
+  when: rhc_repo_ca_cert_fetch_from_satellite | default(false) | bool
+
+- name: Assert Satellite hostname is set when fetching the CA certificate
+  ansible.builtin.assert:
+    that:
+      - (rhc_server['hostname'] | default('') or '') | length > 0
+    fail_msg: >-
+      rhc_server.hostname is required when rhc_repo_ca_cert_fetch_from_satellite
+      is true
+  when: rhc_repo_ca_cert_fetch_from_satellite | default(false) | bool

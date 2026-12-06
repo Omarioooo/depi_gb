@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Assert postgresql_version is a string or integer
+  ansible.builtin.assert:
+    that:
+      - >-
+        (postgresql_version is string and postgresql_version is match("^[1-9][0-9]*$"))
+        or (postgresql_version | type_debug) == 'int'
+    fail_msg: >-
+      postgresql_version must be a string or integer,
+      got {{ postgresql_version | type_debug }}
+  when:
+    - postgresql_version is defined
+    - postgresql_version is not none
+
+- name: Assert postgresql_password is null or a string
+  ansible.builtin.assert:
+    that:
+      - >-
+        (postgresql_password is none)
+        or (postgresql_password is string)
+    fail_msg: >-
+      postgresql_password must be null or a string,
+      got {{ postgresql_password | type_debug }}
+
+- name: Assert postgresql_cert_name is null or a string
+  ansible.builtin.assert:
+    that:
+      - >-
+        (postgresql_cert_name is none)
+        or (postgresql_cert_name is string)
+    fail_msg: >-
+      postgresql_cert_name must be null or a string,
+      got {{ postgresql_cert_name | type_debug }}
+
+- name: Assert postgresql_server_tuning is null or a boolean
+  ansible.builtin.assert:
+    that:
+      - >-
+        (postgresql_server_tuning is none)
+        or (postgresql_server_tuning is sameas true)
+        or (postgresql_server_tuning is sameas false)
+    fail_msg: >-
+      postgresql_server_tuning must be null or a boolean,
+      got {{ postgresql_server_tuning | type_debug }}
+
+- name: Assert postgresql_transactional_update_reboot_ok is null or a boolean
+  ansible.builtin.assert:
+    that:
+      - >-
+        (postgresql_transactional_update_reboot_ok is none)
+        or (postgresql_transactional_update_reboot_ok is sameas true)
+        or (postgresql_transactional_update_reboot_ok is sameas false)
+    fail_msg: >-
+      postgresql_transactional_update_reboot_ok must be null or a boolean,
+      got {{ postgresql_transactional_update_reboot_ok | type_debug }}

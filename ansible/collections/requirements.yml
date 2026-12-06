@@ -1,0 +1,7 @@
+---
+collections:
+  - name: community.postgresql
+    version: "5.1.3"
+
+  - name: middleware_automation.keycloak
+    version: "3.0.0"

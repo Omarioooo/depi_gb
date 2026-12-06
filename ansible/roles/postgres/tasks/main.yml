@@ -1,0 +1,9 @@
+---
+- name: Create PostgreSQL users
+  ansible.builtin.import_tasks: users.yml
+
+- name: Create PostgreSQL databases
+  ansible.builtin.import_tasks: databases.yml
+
+- name: Verify database connectivity
+  ansible.builtin.import_tasks: verify.yml

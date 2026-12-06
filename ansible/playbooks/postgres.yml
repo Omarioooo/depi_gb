@@ -1,0 +1,10 @@
+---
+- name: Configure PostgreSQL
+  hosts: database_servers
+  gather_facts: false
+
+  vars_files:
+    - ../vault/database.yml
+
+  roles:
+    - postgres

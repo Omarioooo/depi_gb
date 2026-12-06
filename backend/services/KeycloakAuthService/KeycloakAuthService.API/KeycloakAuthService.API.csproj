@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>keycloak-auth-service-6f0c5a1e-3d1b-4c9a-9a0e-2b7f4c8d5e21</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" Version="12.2.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KeycloakAuthService.Application\KeycloakAuthService.Application.csproj" />
+    <ProjectReference Include="..\KeycloakAuthService.Infrastructure\KeycloakAuthService.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
