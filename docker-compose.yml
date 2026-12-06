@@ -12,9 +12,14 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_HOST_PORT}:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
-  
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     container_name: inventory-keycloak
@@ -23,7 +28,7 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
       KC_DB: postgres
-      KC_DB_URL: "jdbc:postgresql://postgres:5432/${KEYCLOAK_DB_NAME}"
+      KC_DB_URL: jdbc:postgresql://postgres:5432/${KEYCLOAK_DB_NAME}
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KC_HOSTNAME: http://localhost:${KEYCLOAK_HOST_PORT}
@@ -33,7 +38,7 @@ services:
       - "${KEYCLOAK_MANAGEMENT_HOST_PORT}:9000"
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
 
   auth-service:
@@ -48,7 +53,7 @@ services:
       Keycloak__AdminClientId: ${KEYCLOAK_ADMIN_CLIENT_ID}
       Keycloak__AdminClientSecret: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
       Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
-      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+      Keycloak__Issuer: ${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}
     ports:
       - "${AUTH_SERVICE_HOST_PORT}:8080"
     depends_on:
@@ -60,8 +65,8 @@ services:
     image: rabbitmq:4-management
     container_name: inventory-rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set RABBITMQ_USER in .env}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
     ports:
       - "${RABBITMQ_MANAGEMENT_HOST_PORT}:15672"
     healthcheck:
@@ -71,21 +76,20 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # Product and Inventory publish no host port: they are reachable only through the gateway.
   product-service:
     build:
       context: ./backend
       dockerfile: services/Product/Dockerfile
     container_name: inventory-product-service
     environment:
-      ConnectionStrings__Products: "Host=postgres;Database=product_db;Username=postgres;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
-      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
-      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
-      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
-      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+      ConnectionStrings__Products: "Host=postgres;Database=product_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
 
   inventory-service:
@@ -94,15 +98,15 @@ services:
       dockerfile: services/Inventory/Dockerfile
     container_name: inventory-inventory-service
     environment:
-      ConnectionStrings__Inventory: "Host=postgres;Database=inventory_db;Username=postgres;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      ConnectionStrings__Inventory: "Host=postgres;Database=inventory_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
       Services__Product: http://product-service:8080
       RabbitMq__Host: rabbitmq
-      RabbitMq__User: ${RABBITMQ_USER:?set RABBITMQ_USER in .env}
-      RabbitMq__Password: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
-      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
-      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
-      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
-      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+      RabbitMq__User: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -120,42 +124,40 @@ services:
       dockerfile: services/Supplier/Dockerfile
     container_name: inventory-supplier-service
     environment:
-      ConnectionStrings__Suppliers: "Host=postgres;Database=supplier_db;Username=postgres;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
-      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
-      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
-      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
-      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+      ConnectionStrings__Suppliers: "Host=postgres;Database=supplier_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
       keycloak:
         condition: service_started
     restart: unless-stopped
 
-  # Spring Boot (Java). Flyway creates the tables, but procurement_db itself must already exist.
   procurement-service:
     build:
       context: ./backend/services/Procurement
     container_name: inventory-procurement-service
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/procurement_db
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       SERVICES_INVENTORY: http://inventory-service:8080
-      KEYCLOAK_BASE_URL: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
-      KEYCLOAK_REALM: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
-      KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
-      KEYCLOAK_ISSUER: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+      KEYCLOAK_BASE_URL: ${KEYCLOAK_INTERNAL_URL}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE}
+      KEYCLOAK_ISSUER: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
       inventory-service:
         condition: service_started
       keycloak:
         condition: service_started
     restart: unless-stopped
 
-  # No database: builds each report from the Product and Inventory APIs with the caller's token.
   reporting-service:
     build:
       context: ./backend
@@ -164,10 +166,10 @@ services:
     environment:
       Services__Product: http://product-service:8080
       Services__Inventory: http://inventory-service:8080
-      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
-      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
-      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
-      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     depends_on:
       product-service:
         condition: service_started
@@ -177,34 +179,31 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # Consumes Inventory's stock events from RabbitMQ and keeps low-stock alerts. Creates notification_db on first start.
   notification-service:
     build:
       context: ./backend
       dockerfile: services/Notification/Dockerfile
     container_name: inventory-notification-service
     environment:
-      ConnectionStrings__Notifications: "Host=postgres;Database=notification_db;Username=postgres;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      ConnectionStrings__Notifications: "Host=postgres;Database=notification_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
       RabbitMq__Host: rabbitmq
-      RabbitMq__User: ${RABBITMQ_USER:?set RABBITMQ_USER in .env}
-      RabbitMq__Password: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+      RabbitMq__User: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
       Notification__MaxDeliveries: 5
       Notification__RetryDelaySeconds: 2
-      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL:?set KEYCLOAK_INTERNAL_URL in .env}
-      Keycloak__Realm: ${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}
-      Keycloak__Audience: ${KEYCLOAK_AUDIENCE:?set KEYCLOAK_AUDIENCE in .env}
-      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env}/realms/${KEYCLOAK_REALM:?set KEYCLOAK_REALM in .env}"
+      Keycloak__BaseUrl: ${KEYCLOAK_INTERNAL_URL}
+      Keycloak__Realm: ${KEYCLOAK_REALM}
+      Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+      Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
     depends_on:
       postgres:
-        condition: service_started
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
       keycloak:
         condition: service_started
     restart: unless-stopped
 
-  # nginx: serves the dashboard and routes /api to the services, which each check the token themselves.
-  # Published on both ports: the dashboard URL and the API URL the Vite dev server proxies to.
   gateway:
     build:
       context: .
@@ -224,5 +223,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  postgres-data: {}
-  jenkins-data: {}
+  postgres-data:
