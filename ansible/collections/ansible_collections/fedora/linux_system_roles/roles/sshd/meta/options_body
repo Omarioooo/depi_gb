@@ -1,0 +1,139 @@
+# One option per line. A second column says how a list value is rendered:
+# comma, space, space/comma (a list of lists), or lines (the default: the
+# keyword is repeated for every list item). See make_option_lists. The kind
+# given here is also used for the same option in options_match.
+Include
+Port
+AddressFamily
+ListenAddress
+Protocol
+HostKey
+AcceptEnv
+AllowAgentForwarding
+AllowGroups space
+AllowStreamLocalForwarding
+AllowTcpForwarding
+AllowUsers space
+AuthenticationMethods space/comma
+AuthorizedKeysCommand
+AuthorizedKeysCommandUser
+AuthorizedKeysFile space
+AuthorizedPrincipalsCommand
+AuthorizedPrincipalsCommandUser
+AuthorizedPrincipalsFile
+Banner
+CanonicalMatchUser
+CASignatureAlgorithms comma
+ChallengeResponseAuthentication
+ChannelTimeout space
+ChrootDirectory
+Ciphers comma
+ClientAliveCountMax
+ClientAliveInterval
+Compression
+DebianBanner
+DenyGroups space
+DenyUsers space
+DisableForwarding
+ExposeAuthenticationMethods
+ExposeAuthInfo
+FingerprintHash
+ForceCommand
+GatewayPorts
+GSSAPIAllowS4U2Self
+GSSAPIAuthentication
+GSSAPICleanupCredentials
+GSSAPIDelegateCredentials
+GSSAPIEnablek5users
+GSSAPIIndicators
+GSSAPIKeyExchange
+GSSAPIKexAlgorithms comma
+GSSAPIProxyS4U2Services
+GSSAPIStoreCredentialsOnRekey
+GSSAPIStrictAcceptorCheck
+HPNBufferSize
+HPNDisabled
+HostCertificate
+HostKeyAgent
+HostKeyAlgorithms comma
+HostbasedAcceptedKeyTypes comma
+HostbasedAcceptedAlgorithms comma
+HostbasedAuthentication
+HostbasedUsesNameFromPacketOnly
+IPQoS
+IgnoreRhosts
+IgnoreUserKnownHosts
+KbdInteractiveAuthentication
+KerberosAuthentication
+KerberosGetAFSToken
+KerberosOrLocalPasswd
+KerberosTicketCleanup
+KerberosUniqueTicket
+KerberosUniqueCCache
+KerberosUseKuserok
+KexAlgorithms comma
+KeyRegenerationInterval
+LogLevel
+LogVerbose comma
+LoginGraceTime
+MACs comma
+MaxAuthTries
+MaxSessions
+MaxStartups
+ModuliFile
+NoneEnabled
+PAMServiceName
+PasswordAuthentication
+PermitEmptyPasswords
+PermitListen space
+PermitOpen space
+PermitRootLogin
+PermitTTY
+PermitTunnel
+PermitUserEnvironment
+PermitUserRC
+PerSourcePenalties space
+PerSourcePenaltyExemptList comma
+PerSourceMaxStartups
+PerSourceNetBlockSize
+PidFile
+PrintLastLog
+PrintMotd
+PubkeyAcceptedKeyTypes comma
+PubkeyAcceptedAlgorithms comma
+PubkeyAuthOptions space
+PubkeyAuthentication
+RSAAuthentication
+RSAMinSize
+RefuseConnection
+RekeyLimit
+RequiredRSASize
+RevokedKeys
+RDomain
+RhostsRSAAuthentication
+SecurityKeyProvider
+SetEnv space
+ServerKeyBits
+ShowPatchLevel
+SshdAuthPath
+SshdSessionPath
+StreamLocalBindMask
+StreamLocalBindUnlink
+StrictModes
+Subsystem
+SyslogFacility
+TCPKeepAlive
+TcpRcvBufPoll
+TrustedUserCAKeys
+UnusedConnectionTimeout
+UseDNS
+UseLogin
+UsePAM
+UsePAMCheckLocks
+UsePrivilegeSeparation
+VersionAddendum
+X11DisplayOffset
+X11MaxDisplays
+X11Forwarding
+X11UseLocalhost
+XAuthLocation

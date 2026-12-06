@@ -1,8 +1,8 @@
 using KeycloakAuthService.Application.Common;
 using KeycloakAuthService.Application.DTOs;
 using KeycloakAuthService.Application.Interfaces;
+using KeycloakAuthService.Application.Models;
 using KeycloakAuthService.Domain.Common;
-using KeycloakAuthService.Domain.Entities;
 using Microsoft.Extensions.Logging;
 
 namespace KeycloakAuthService.Application.Services;
@@ -12,16 +12,13 @@ public class UserService
     private const int DefaultPageSize = 10;
     private const int MaxPageSize = 100;
 
-    private readonly IUserRepository _users;
     private readonly IKeycloakService _keycloak;
     private readonly ILogger<UserService> _logger;
 
     public UserService(
-        IUserRepository users,
         IKeycloakService keycloak,
         ILogger<UserService> logger)
     {
-        _users = users;
         _keycloak = keycloak;
         _logger = logger;
     }
@@ -35,26 +32,19 @@ public class UserService
 
         var username = request.Username.Trim();
         var email = request.Email.Trim();
-        
-        if (await _users.UsernameExistsAsync(username, cancellationToken))
-        {
-            throw new ConflictException("Username is already taken.");
-        }
+        var firstName = request.FirstName?.Trim();
+        var lastName = request.LastName?.Trim();
 
-        if (await _users.EmailExistsAsync(email, cancellationToken))
-        {
-            throw new ConflictException("Email is already registered.");
-        }
-        
         var keycloakId = await _keycloak.CreateUserAsync(
             username,
             email,
             request.Password,
+            firstName,
+            lastName,
             cancellationToken);
 
         try
         {
-            Console.WriteLine("Start assign user to role with keycloak");
             await _keycloak.AssignRealmRoleAsync(keycloakId, role, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -67,31 +57,13 @@ public class UserService
                 exception);
         }
 
-        var user = new User
-        {
-            KeycloakId = keycloakId,
-            Username = username,
-            Email = email,
-            FirstName = request.FirstName?.Trim() ?? string.Empty,
-            LastName = request.LastName?.Trim() ?? string.Empty
-        };
-
-        try
-        {
-            _users.Add(user);
-            await _users.SaveChangesAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            await RollbackKeycloakUserAsync(keycloakId, "save the local user", cancellationToken);
-
-            throw new AppException(
-                "The user could not be created. Please try again.",
-                500,
-                exception);
-        }
-
-        return UserResponse.From(user);
+        return UserResponse.From(new KeycloakUser(
+            keycloakId,
+            username,
+            email,
+            firstName ?? string.Empty,
+            lastName ?? string.Empty,
+            Enabled: true));
     }
 
     public async Task<PagedUsersResult> GetPagedAsync(
@@ -102,7 +74,12 @@ public class UserService
         page = page < 1 ? 1 : page;
         pageSize = pageSize < 1 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
 
-        var (items, totalCount) = await _users.GetPagedAsync(page, pageSize, cancellationToken);
+        var first = (page - 1) * pageSize;
+
+        var (items, totalCount) = await _keycloak.GetUsersAsync(
+            first,
+            pageSize,
+            cancellationToken);
 
         return new PagedUsersResult
         {
@@ -115,7 +92,7 @@ public class UserService
 
     public async Task<UserResponse> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var user = await _users.GetByIdAsync(id, cancellationToken)
+        var user = await _keycloak.GetUserAsync(id, cancellationToken)
             ?? throw new NotFoundException("User not found.");
 
         return UserResponse.From(user);
@@ -126,44 +103,37 @@ public class UserService
         UpdateUserRequest request,
         CancellationToken cancellationToken = default)
     {
-        var user = await _users.GetByIdAsync(id, cancellationToken)
+        var user = await _keycloak.GetUserAsync(id, cancellationToken)
             ?? throw new NotFoundException("User not found.");
 
         var email = string.IsNullOrWhiteSpace(request.Email)
             ? null
             : request.Email.Trim();
 
-        if (email is not null &&
-            await _users.EmailExistsForOtherUserAsync(email, id, cancellationToken))
+        var firstName = request.FirstName?.Trim();
+        var lastName = request.LastName?.Trim();
+
+        await _keycloak.UpdateUserAsync(
+            id,
+            email,
+            firstName,
+            lastName,
+            cancellationToken);
+
+        return UserResponse.From(user with
         {
-            throw new ConflictException("Email is already registered.");
-        }
-
-        if (email is not null)
-        {
-            await _keycloak.UpdateUserAsync(user.KeycloakId, email, cancellationToken);
-
-            user.Email = email;
-        }
-
-        user.FirstName = request.FirstName?.Trim() ?? string.Empty;
-        user.LastName = request.LastName?.Trim() ?? string.Empty;
-
-        await _users.SaveChangesAsync(cancellationToken);
-
-        return UserResponse.From(user);
+            Email = email ?? user.Email,
+            FirstName = firstName ?? user.FirstName,
+            LastName = lastName ?? user.LastName
+        });
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var user = await _users.GetByIdAsync(id, cancellationToken)
+        _ = await _keycloak.GetUserAsync(id, cancellationToken)
             ?? throw new NotFoundException("User not found.");
 
-        // Delete in Keycloak first: a local user without a Keycloak account cannot log in.
-        await _keycloak.DeleteUserAsync(user.KeycloakId, cancellationToken);
-
-        _users.Remove(user);
-        await _users.SaveChangesAsync(cancellationToken);
+        await _keycloak.DeleteUserAsync(id, cancellationToken);
     }
 
     private async Task RollbackKeycloakUserAsync(

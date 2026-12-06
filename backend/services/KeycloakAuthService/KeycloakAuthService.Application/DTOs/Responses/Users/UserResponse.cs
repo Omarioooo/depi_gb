@@ -1,4 +1,4 @@
-using KeycloakAuthService.Domain.Entities;
+using KeycloakAuthService.Application.Models;
 
 namespace KeycloakAuthService.Application.DTOs;
 
@@ -10,7 +10,7 @@ public class UserResponse
     public string FirstName { get; set; } = string.Empty;
     public string LastName { get; set; } = string.Empty;
 
-    public static UserResponse From(User user) => new()
+    public static UserResponse From(KeycloakUser user) => new()
     {
         Id = user.Id,
         Username = user.Username,

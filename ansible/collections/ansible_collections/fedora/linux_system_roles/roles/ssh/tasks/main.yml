@@ -1,0 +1,115 @@
+---
+- name: Set platform/version specific variables
+  include_tasks: set_vars.yml
+
+- name: Validate role parameters
+  ansible.builtin.include_tasks: assert_role_vars.yml
+
+- name: Ensure required packages are installed
+  package:
+    name: "{{ __ssh_packages + ssh_additional_packages }}"
+    state: present
+    use: "{{ (__ssh_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+  register: ssh_package_result
+
+# A staged install reports ok on re-runs, so ask rpm (by provides) if it is live.
+- name: Check whether the packages are live on a transactional update system
+  command: # noqa command-instead-of-module
+    argv: "{{ ['rpm', '-q', '--whatprovides'] + __ssh_packages + ssh_additional_packages }}"
+  register: __ssh_packages_live
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: __ssh_is_transactional
+
+- name: Handle reboot for transactional update systems
+  when:
+    - __ssh_is_transactional | d(false)
+    - ssh_package_result is changed or (__ssh_packages_live.rc | d(0)) != 0
+  block:
+    - name: Notify user that reboot is needed to apply changes
+      debug:
+        msg: >
+          Reboot required to apply changes due to transactional updates.
+
+    - name: Reboot transactional update systems
+      reboot:
+        msg: Rebooting the system to apply transactional update changes.
+      when:
+        - ssh_transactional_update_reboot_ok is not none
+        - ssh_transactional_update_reboot_ok | bool
+
+    - name: Fail if reboot is needed and not set
+      fail:
+        msg: >
+          Reboot is required but not allowed. Please set
+          'ssh_transactional_update_reboot_ok' to proceed.
+      when:
+        - ssh_transactional_update_reboot_ok is none
+
+- name: Gather information about the user for user configuration
+  getent:
+    database: passwd
+    key: "{{ ssh_user }}"
+  when:
+    - ssh_user is not none
+
+- name: Make sure the ~/.ssh/ directory exists and has expected permissions
+  file:
+    path: "{{ ansible_facts['getent_passwd'][ssh_user][4] }}/.ssh/"
+    state: directory
+    mode: "0700"
+    owner: "{{ ssh_user }}"
+  # the primary group of the user, which is not always named like the user
+    group: "{{ ansible_facts['getent_passwd'][ssh_user][2] }}"
+  when:
+    - ssh_user is not none
+    - ansible_facts['getent_passwd'] is defined
+
+# Some systems ship no drop-in directory, only the vendor file in /usr/etc
+- name: Make sure the drop-in directory exists
+  when:
+    - ssh_config_file is none
+    - ssh_user is none
+    - ssh_drop_in_name is not none
+    - __ssh_supports_drop_in
+  block:
+    - name: Check whether the drop-in directory exists
+      stat:
+        path: "{{ __ssh_drop_in_template | dirname }}"
+      register: __ssh_drop_in_dir
+
+    - name: Create the drop-in directory
+      file:
+        path: "{{ __ssh_drop_in_template | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: not __ssh_drop_in_dir.stat.exists
+
+- name: Generate the configuration file
+  template:
+    src: "ssh_config.j2"
+    dest: "{{ __ssh_config_file | trim }}"
+    owner: "{{ __ssh_config_owner | trim }}"
+    group: "{{ __ssh_config_group | trim }}"
+    mode: "{{ __ssh_config_mode | trim }}"
+    validate: "{{ __ssh_supports_validate | ternary('ssh -G -F %s example.com', 'true %s') }}"
+    backup: "{{ ssh_backup }}"
+  vars:
+    __ssh_skip_defaults: "{{ ssh_skip_defaults if ssh_skip_defaults != 'auto' else (ssh_user is not none) or (ssh_drop_in_name is not none and __ssh_supports_drop_in) }}"
+    __ssh_config_file: "{{ ssh_config_file if ssh_config_file is not none else ansible_facts['getent_passwd'][ssh_user][4] ~ '/.ssh/config' if ssh_user is not none and ansible_facts['getent_passwd'] is defined else __ssh_drop_in_template | replace('{name}', ssh_drop_in_name) if ssh_drop_in_name is not none and __ssh_supports_drop_in else '/etc/ssh/ssh_config' }}"
+    __ssh_config_owner: "{{ ssh_config_owner if ssh_config_owner is not none else ssh_user if ssh_user is not none else 'root' }}"
+    __ssh_config_group: "{{ ssh_config_group if ssh_config_group is not none else ansible_facts['getent_passwd'][ssh_user][2] if ssh_user is not none and ansible_facts['getent_passwd'] is defined else 'root' }}"
+    __ssh_config_mode: "{{ ssh_config_mode if ssh_config_mode is not none else '0600' if ssh_user is not none else '0644' }}"
+
+- name: Record role success fingerprint
+  fedora.linux_system_roles.sr_fingerprint:
+    status: success
+    role_name: ssh
+    role_path: "{{ role_path }}"
+    ansible_play_hosts_all: "{{ ansible_play_hosts_all }}"
+    distribution: "{{ ansible_facts['distribution'] }}"
+    distribution_version: "{{ ansible_facts['distribution_version'] }}"
+    write_log_file: "{{ __ssh_write_log_file }}"

@@ -4,12 +4,14 @@ FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS build
 
 WORKDIR /src
 
-# Restore first so dependency layers are cached when only source changes.
+# Copy all required .csproj files first so `dotnet restore` is cached
+# when only source code changes. Tests are not needed to build the API.
 COPY ["KeycloakAuthService.API/KeycloakAuthService.API.csproj", "KeycloakAuthService.API/"]
 COPY ["KeycloakAuthService.Application/KeycloakAuthService.Application.csproj", "KeycloakAuthService.Application/"]
 COPY ["KeycloakAuthService.Domain/KeycloakAuthService.Domain.csproj", "KeycloakAuthService.Domain/"]
 COPY ["KeycloakAuthService.Infrastructure/KeycloakAuthService.Infrastructure.csproj", "KeycloakAuthService.Infrastructure/"]
 
+# Restore and publish the actual startup/API project only.
 RUN dotnet restore "KeycloakAuthService.API/KeycloakAuthService.API.csproj"
 
 COPY . .

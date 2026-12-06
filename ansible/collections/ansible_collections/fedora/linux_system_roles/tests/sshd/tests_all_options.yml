@@ -1,0 +1,155 @@
+---
+- name: Test we can handle all configuration options documented in manual page
+  hosts: all
+  vars:
+    __sshd_test_backup_files:
+      - /etc/dnf/dnf.conf
+      - /etc/yum.conf
+      - /etc/zypp/zypp.conf
+      - /tmp/sshd_config
+    sshd_c: {}
+  tasks:
+    - name: Backup configuration files
+      ansible.builtin.include_tasks: tasks/backup.yml
+
+    - name: Enable installation of manual pages on Fedora/RHEL
+      ansible.builtin.lineinfile:
+        line: tsflags=nodocs
+        path: "{{ '/etc/dnf/dnf.conf' if ansible_facts['distribution_version'] | int > 7 else '/etc/yum.conf' }}"
+        state: absent
+      when:
+        - ansible_facts['os_family'] == "RedHat"
+        - not __sshd_is_ostree | d(false)
+
+    - name: Skip test on Tumbleweed and SUSE 16 as it is not possible to install the manual pages
+      ansible.builtin.meta: end_play
+      when:
+        - ansible_facts['distribution'] == "openSUSE Tumbleweed" or (ansible_facts['os_family'] == 'Suse' and ansible_facts['distribution_major_version'] == '16')
+
+    - name: Reinstall manual pages for openssh-server on RHEL
+      ansible.builtin.command: "{{ ansible_facts['pkg_mgr'] | quote }} reinstall -y openssh-server"
+      when:
+        - ansible_facts['os_family'] == "RedHat"
+        - not __sshd_is_ostree | d(false)
+      changed_when: true
+
+    - name: Enable installation of manual pages on SUSE 15
+      ansible.builtin.lineinfile:
+        path: /etc/zypp/zypp.conf
+        regexp: '^rpm\.install\.excludedocs'
+        state: absent
+      when:
+        - ansible_facts['os_family'] == "Suse"
+        - ansible_facts['distribution_major_version'] == '15'
+
+    - name: Reinstall manual pages for openssh-server on SUSE 15
+      ansible.builtin.command: zypper --non-interactive install --force openssh-server
+      when:
+        - ansible_facts['os_family'] == "Suse"
+        - ansible_facts['distribution_major_version'] == '15'
+      changed_when: true
+
+    - name: Unminimize image on Debian. It looks like there is no simpler way to get manual pages
+    # do not use pipefail here as the `yes` eventually dies on this error likely
+      ansible.builtin.shell: set -eu; yes | unminimize # noqa risky-shell-pipe
+      when:
+        - ansible_facts['distribution'] == "Ubuntu"
+      changed_when: true
+
+    - name: Make sure manual pages and bash are installed on Alpine
+      ansible.builtin.package:
+        name:
+          - mandoc
+          - man-pages
+          - openssh-doc
+          - bash
+        state: present
+        use: "{{ (__sshd_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+      when:
+        - ansible_facts['distribution'] == "Alpine"
+
+    - name: Make sure manual pages, gawk and bash are installed on RedHat 7+
+      ansible.builtin.package:
+        name:
+          - man-db
+          - bash
+          - gawk
+        state: present
+        use: "{{ (__sshd_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+      when:
+        - ansible_facts['os_family'] == "RedHat"
+        - ansible_facts['distribution_major_version'] | int > 6
+
+    - name: Fix openSUSE dependency conflicts (remove busybox-less)
+      ansible.builtin.package:
+        name: busybox-less
+        state: absent
+      when: ansible_facts['os_family'] == "Suse"
+
+    - name: Make sure manual pages, gawk and bash are installed elsewhere
+      ansible.builtin.package:
+        name:
+          - man
+          - bash
+          - gawk
+        state: present
+        use: "{{ (__sshd_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+      when:
+        - ansible_facts['distribution'] != "Alpine"
+        - ansible_facts['os_family'] != "RedHat" or ansible_facts['distribution_major_version'] | int == 6
+
+    - name: Show list of options from manual page
+      ansible.builtin.shell: >-
+        set -eu; set -o | grep -q pipefail && set -o pipefail; man sshd_config | cat
+      changed_when: false
+
+    - name: Get list of options from manual page
+      ansible.builtin.shell: >-
+        set -o pipefail && man sshd_config \
+          | sed 's/\x08.//g' \
+          | grep -o '^\(     \|       \)[A-Z][A-Za-z0-9]*\(.\|  \)' \
+          | grep -v "[A-Za-z0-9] $" | grep -v "[^A-Za-z0-9 ]$" \
+          | awk '{ print $1 }' \
+          | grep -v '^$' | grep -v "^\(Match\|OpenSSH\|The\|Arguments\|Theo\|Tatu\|Aaron\|Each\|Note\)$"
+      args:
+        executable: /bin/bash
+      register: sshd_options
+      changed_when: false
+
+    - name: Print all the possible options
+      ansible.builtin.debug:
+        var: sshd_options.stdout_lines
+
+    - name: Construct the configuration list
+      ansible.builtin.set_fact:
+        sshd_c: "{{ sshd_c | combine({item: 'yes'}) }}"
+      loop: "{{ sshd_options.stdout_lines }}"
+
+    - name: Run role
+      ansible.builtin.include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+      # The configuration is not valid as we are using bogus values
+        __sshd_supports_validate: false
+      # The hostkeys are not valid either so do not validate them
+        sshd_verify_hostkeys: []
+        sshd_config_file: /tmp/sshd_config
+        sshd_config: "{{ sshd_c }}"
+
+    - name: Download the configuration file
+      ansible.builtin.slurp:
+        src: /tmp/sshd_config
+      register: config
+
+    - name: Verify the options are in the file
+      ansible.builtin.assert:
+        that: item ~ " yes" in config.content | b64decode
+      loop: "{{ sshd_options.stdout_lines }}"
+
+    - name: Check generated files for ansible_managed, fingerprint
+      ansible.builtin.include_tasks: tasks/check_header.yml
+      vars:
+        __file_content: "{{ config }}"
+        __fingerprint: "willshersystems:ansible-sshd"
+
+    - name: Restore configuration files
+      ansible.builtin.include_tasks: tasks/restore.yml

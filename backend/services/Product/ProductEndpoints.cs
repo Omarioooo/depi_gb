@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using DepiGb.Shared;
 using Product.DTOs;
 using Product.Services;
 
@@ -7,19 +9,19 @@ public static class ProductEndpoints
 {
     public static RouteGroupBuilder MapProductEndpoints(this IEndpointRouteBuilder routes)
     {
-        var group = routes.MapGroup("/api/products").WithTags("Products");
+        var group = routes.MapGroup("/api/products").WithTags("Products").RequireAuthorization(Policies.OperateInventory);
 
-        group.MapPost("/", async (CreateProductRequest request, CreateProductService service, CancellationToken ct) =>
+        group.MapPost("/", async (CreateProductRequest request, CreateProductService service, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var validation = ProductRequestValidation.Validate(
                 request.Sku, request.Name, request.Category, request.UnitOfMeasure, request.Description);
             if (validation is not null) return validation;
 
-            var (product, duplicateSku) = await service.ExecuteAsync(request, ct);
+            var (product, duplicateSku) = await service.ExecuteAsync(request, user.Identity?.Name, ct);
             if (duplicateSku)
                 return Results.Conflict(new ApiError("duplicate_sku", "A product with this SKU already exists."));
             return Results.Created($"/api/products/{product!.Id}", product);
-        }).WithName("CreateProduct").Produces<ProductItem>(201);
+        }).WithName("CreateProduct").RequireAuthorization(Policies.ManageRecords).Produces<ProductItem>(201);
 
         group.MapGet("/", async (
             ListProductsService service,
@@ -29,6 +31,8 @@ public static class ProductEndpoints
             string? name,
             string? category,
             bool? isActive,
+            string? sort,
+            bool? desc,
             CancellationToken ct) =>
         {
             var currentPage = page ?? 1;
@@ -36,7 +40,11 @@ public static class ProductEndpoints
             if (currentPage < 1 || size < 1 || size > 100)
                 return Results.BadRequest(new ApiError("invalid_pagination", "Page must be positive and pageSize must be between 1 and 100."));
 
-            var result = await service.ExecuteAsync(currentPage, size, sku, name, category, isActive, ct);
+            var sortBy = string.IsNullOrWhiteSpace(sort) ? "name" : sort.Trim();
+            if (sortBy is not ("name" or "sku" or "category" or "updatedAt"))
+                return Results.BadRequest(new ApiError("invalid_sort", "sort must be one of: name, sku, category, updatedAt."));
+
+            var result = await service.ExecuteAsync(currentPage, size, sku, name, category, isActive, sortBy, desc ?? false, ct);
             return Results.Ok(result);
         }).WithName("ListProducts").Produces<ProductListResponse>();
 
@@ -48,26 +56,26 @@ public static class ProductEndpoints
                 : Results.Ok(product);
         }).WithName("GetProduct").Produces<ProductItem>();
 
-        group.MapPut("/{id:guid}", async (Guid id, UpdateProductRequest request, UpdateProductService service, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, UpdateProductRequest request, UpdateProductService service, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var validation = ProductRequestValidation.Validate(
                 request.Sku, request.Name, request.Category, request.UnitOfMeasure, request.Description);
             if (validation is not null) return validation;
 
-            var (product, notFound, duplicateSku) = await service.ExecuteAsync(id, request, ct);
+            var (product, notFound, duplicateSku) = await service.ExecuteAsync(id, request, user.Identity?.Name, ct);
             if (notFound) return Results.NotFound(new ApiError("product_not_found", "Product was not found."));
             if (duplicateSku)
                 return Results.Conflict(new ApiError("duplicate_sku", "A product with this SKU already exists."));
             return Results.Ok(product);
-        }).WithName("UpdateProduct").Produces<ProductItem>();
+        }).WithName("UpdateProduct").RequireAuthorization(Policies.ManageRecords).Produces<ProductItem>();
 
-        group.MapDelete("/{id:guid}", async (Guid id, DeactivateProductService service, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, DeactivateProductService service, ClaimsPrincipal user, CancellationToken ct) =>
         {
-            var found = await service.ExecuteAsync(id, ct);
+            var found = await service.ExecuteAsync(id, user.Identity?.Name, ct);
             return found
                 ? Results.NoContent()
                 : Results.NotFound(new ApiError("product_not_found", "Product was not found."));
-        }).WithName("DeactivateProduct").Produces(204);
+        }).WithName("DeactivateProduct").RequireAuthorization(Policies.ManageRecords).Produces(204);
 
         return group;
     }

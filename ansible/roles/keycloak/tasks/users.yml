@@ -1,0 +1,19 @@
+---
+- name: Create system admin user
+  middleware_automation.keycloak.keycloak_user:
+    auth_keycloak_url: "{{ keycloak_url }}"
+    auth_username: "{{ keycloak_admin_user }}"
+    auth_password: "{{ vault_keycloak_admin_password }}"
+    realm: "{{ realm_name }}"
+    username: "{{ keycloak_system_admin_username }}"
+    firstName: "{{ keycloak_system_admin_first_name }}"
+    lastName: "{{ keycloak_system_admin_last_name }}"
+    email: "{{ keycloak_system_admin_email }}"
+    enabled: true
+    emailVerified: true
+    credentials:
+      - type: password
+        value: "{{ vault_keycloak_system_admin_password }}"
+        temporary: false
+    state: present
+  no_log: true

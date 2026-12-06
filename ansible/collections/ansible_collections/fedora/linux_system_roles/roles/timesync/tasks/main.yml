@@ -1,0 +1,562 @@
+---
+- name: Set version specific variables
+  include_tasks: tasks/set_vars.yml
+
+- name: Validate role parameters
+  ansible.builtin.include_tasks: assert_role_vars.yml
+
+- name: Populate service facts
+  service_facts: null
+  no_log: "{{ ansible_verbosity < 2 }}"
+  when: __timesync_is_booted | d(false)
+
+- name: Set variable `timesync_services` with filtered uniq service names
+  set_fact:
+    timesync_services: "{{ ansible_facts.services.values() | selectattr('name', 'defined') | selectattr('status', 'defined') | rejectattr('status', 'match', '^not-found$') | rejectattr('status', 'match', '^masked$') | rejectattr('status', 'match', '^failed$') | map(attribute='name') | map('regex_replace', '[.]service.*$', '') | map('regex_replace', '@$', '') | unique | list }}"
+  when: __timesync_is_booted | d(false)
+
+- name: Populate service facts when in bootc mode
+  command: systemctl list-unit-files --type=service -l # noqa command-instead-of-module
+  register: timesync_services_output
+  changed_when: false
+  when: not __timesync_is_booted | d(false)
+
+- name: Set variable `timesync_services` with filtered uniq service names when in bootc mode
+  set_fact:
+    timesync_services: "{{ timesync_services_output.stdout_lines | select('search', ' enabled$') | map('regex_replace', ' +enabled$', '') | map('regex_replace', '[.]service.*$', '') | map('regex_replace', '@$', '') | unique | list }}"
+  when: not __timesync_is_booted | d(false)
+
+- name: Check that variable 'timesync_services' is defined
+  assert:
+    that: timesync_services is defined
+    fail_msg: "Variable 'timesync_services' is not defined"
+
+- name: Check if only NTP is needed
+  set_fact:
+    timesync_mode: 1
+  when: timesync_ptp_domains | length == 0
+
+- name: Check if single PTP is needed
+  set_fact:
+    timesync_mode: 2
+  when:
+    - timesync_mode is not defined
+    - timesync_ntp_servers | length == 0
+    - timesync_ptp_domains | length == 1
+    - timesync_ptp_domains[0].interfaces | length == 1
+
+- name: Check if both NTP and PTP are needed
+  set_fact:
+    timesync_mode: 3
+  when: timesync_mode is not defined
+
+- name: Determine current NTP provider
+  fedora.linux_system_roles.timesync_provider: null
+  when:
+    - timesync_mode != 2
+    - timesync_ntp_provider | length == 0
+  register: timesync_provider_result
+
+- name: Select NTP provider
+  set_fact:
+    timesync_ntp_provider: "{{ ansible_facts['timesync_ntp_provider_current'] | default(timesync_ntp_provider_os_default, true) }}"
+  when:
+    - timesync_mode != 2
+    - timesync_ntp_provider | length == 0
+
+- name: Install chrony
+  package:
+    name: chrony
+    state: present
+    use: "{{ (__timesync_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+  when:
+    - timesync_mode != 2
+    - timesync_ntp_provider == 'chrony'
+  register: timesync_chrony_result
+
+- name: Install ntp
+  package:
+    name: ntp
+    state: present
+    use: "{{ (__timesync_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+  when:
+    - timesync_mode != 2
+    - timesync_ntp_provider == 'ntp'
+  register: timesync_ntp_result
+
+- name: Install linuxptp
+  package:
+    name: linuxptp
+    state: present
+    use: "{{ (__timesync_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+  when: timesync_mode != 1
+  register: timesync_linuxptp_result
+
+# A staged install reports ok on re-runs, so ask rpm (by provides) if it is live.
+- name: Check whether the packages are live on a transactional update system
+  command: # noqa command-instead-of-module
+    argv: "{{ ['rpm', '-q', '--whatprovides'] + __timesync_wanted_packages }}"
+  register: __timesync_packages_live
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  vars:
+    __timesync_wanted_packages: "{{ (['chrony'] if (timesync_mode != 2 and timesync_ntp_provider == 'chrony') else []) + (['ntp'] if (timesync_mode != 2 and timesync_ntp_provider == 'ntp') else []) + (['linuxptp'] if timesync_mode != 1 else []) }}"
+  when:
+    - __timesync_is_transactional | d(false)
+    - __timesync_wanted_packages | length > 0
+
+- name: Handle reboot for transactional update systems
+  when:
+    - __timesync_is_transactional | d(false)
+    - timesync_chrony_result is changed or timesync_ntp_result is changed or timesync_linuxptp_result is changed or (__timesync_packages_live.rc | d(0)) != 0
+  block:
+    - name: Notify user that reboot is needed to apply changes
+      debug:
+        msg: >
+          Reboot required to apply changes due to transactional updates.
+
+    - name: Reboot transactional update systems
+      reboot:
+        msg: Rebooting the system to apply transactional update changes.
+      when:
+        - timesync_transactional_update_reboot_ok is not none
+        - timesync_transactional_update_reboot_ok | bool
+
+    - name: Fail if reboot is needed and not set
+      fail:
+        msg: >
+          Reboot is required but not allowed. Please set
+          'timesync_transactional_update_reboot_ok' to proceed.
+      when:
+        - timesync_transactional_update_reboot_ok is none
+
+- name: Gather package facts
+  package_facts:
+    manager: auto
+  no_log: "{{ ansible_verbosity < 2 }}"
+
+- name: Run phc_ctl on PTP interface
+  command: phc_ctl -q {{ timesync_ptp_domains[0].interfaces[0] | quote }}
+  register: timesync_phc_ctl_output
+  changed_when: false
+  check_mode: false
+  when: timesync_mode == 2
+  ignore_errors: true
+
+- name: Check if PTP interface supports HW timestamping
+  set_fact:
+    timesync_mode2_hwts: "{{ timesync_phc_ctl_output.rc == 0 }}"
+  when: timesync_mode == 2
+
+- name: Manage config and key files
+  when:
+    - timesync_mode != 2
+    - timesync_ntp_provider == 'chrony'
+    - "'chrony' in ansible_facts.packages"
+  block:
+    - name: Ensure NTP server keys begin with an integer ID
+      assert:
+        that: item.key is search('^[0-9]+\s')
+        fail_msg: >-
+          NTP server key for {{ item.hostname }} must be a full chrony.keys
+          line beginning with an integer ID.
+      loop: "{{ timesync_ntp_servers | selectattr('key', 'defined') | selectattr('key') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      no_log: "{{ timesync_secure_logging }}"
+
+    - name: Build list of unique NTP keys
+      set_fact:
+        __timesync_ntp_unique_keys: "{{ timesync_ntp_servers | selectattr('key', 'defined') | selectattr('key') | map(attribute='key') | unique | list }}"
+      no_log: "{{ timesync_secure_logging }}"
+
+    - name: Warn if the same key value is used with different IDs
+      debug:
+        msg: >-
+          WARNING: NTP authentication keys should not use the same key
+          value with different IDs.  This might be a misconfiguration.
+      when:
+        - __timesync_ntp_unique_keys | length > 0
+        - >
+          (__timesync_ntp_unique_keys |
+           map('regex_replace', '^[0-9]+\s+', '') |
+           unique | list | length) !=
+          (__timesync_ntp_unique_keys | length)
+
+    - name: Ensure the same key ID is not used with different key values
+      assert:
+        that: >
+          (__timesync_ntp_unique_keys |
+           map('regex_search', '^[0-9]+') |
+           unique | list | length) ==
+          (__timesync_ntp_unique_keys | length)
+        fail_msg: >-
+          NTP authentication keys must not use the same key ID with
+          different key values.
+      no_log: "{{ timesync_secure_logging }}"
+      when: __timesync_ntp_unique_keys | length > 0
+
+    - name: Build NTP key ID mapping from key lines
+      set_fact:
+        __timesync_ntp_key_ids: "{{ __timesync_ntp_key_ids | default({}) | combine({item: item | regex_search('^[0-9]+')}) }}"
+      loop: "{{ __timesync_ntp_unique_keys }}"
+      no_log: "{{ timesync_secure_logging }}"
+      when: __timesync_ntp_unique_keys | length > 0
+
+    - name: Generate chrony key file
+      template:
+        src: chrony.keys.j2
+        dest: "{{ timesync_chrony_keyfile_path }}"
+        backup: true
+        owner: root
+        group: "{{ __timesync_chrony_keyfile_group }}"
+        mode: "0640"
+      no_log: "{{ timesync_secure_logging }}"
+    # wokeignore:rule=master
+      notify: Restart {{ 'chronyd' if timesync_mode == 1 else 'timemaster' }}
+      register: __timesync_chrony_keys_file
+      when: __timesync_ntp_unique_keys | default([]) | length > 0
+
+    - name: Remove chrony key file if no keys are configured and flag is set
+      file:
+        path: "{{ timesync_chrony_keyfile_path }}"
+        state: absent
+    # wokeignore:rule=master
+      notify: Restart {{ 'chronyd' if timesync_mode == 1 else 'timemaster' }}
+      register: __timesync_chrony_keys_removed
+      when:
+        - __timesync_ntp_unique_keys | default([]) | length == 0
+        - timesync_remove_keyfile_if_no_keys | bool
+
+    - name: Generate chrony.conf file
+      template:
+        src: chrony.conf.j2
+        dest: "{{ timesync_chrony_conf_path }}"
+        backup: true
+        mode: "0644"
+      no_log: "{{ timesync_secure_logging }}"
+    # wokeignore:rule=master
+      notify: Restart {{ 'chronyd' if timesync_mode == 1 else 'timemaster' }}
+      register: __timesync_chrony_conf
+
+    - name: Generate chronyd sysconfig file
+      template:
+        src: chronyd.sysconfig.j2
+        dest: "{{ timesync_chrony_sysconfig_path }}"
+        backup: true
+        mode: "0644"
+      notify: Restart chronyd
+      when: timesync_mode == 1
+      register: __timesync_chronyd_sysconfig
+
+  rescue:
+  # have to re-raise the error here - the always block will eat
+  # ansible_failed_result on older versions of Ansible
+    - name: Re-raise the error
+      fail:
+        msg: "{{ ansible_failed_result }}"
+
+  always:
+  # ensure that we don't leak these to the global scope
+    - name: Reset key variables
+      set_fact:
+        __timesync_ntp_key_ids: {}
+        __timesync_ntp_unique_keys: []
+
+- name: Generate ntp.conf file
+  template:
+    src: ntp.conf.j2
+    dest: /etc/ntp.conf
+    backup: true
+    mode: "0644"
+  no_log: "{{ timesync_secure_logging }}"
+# wokeignore:rule=master
+  notify: Restart {{ 'ntpd' if timesync_mode == 1 else 'timemaster' }}
+  register: __timesync_ntp_conf
+  when:
+    - timesync_mode != 2
+    - timesync_ntp_provider == 'ntp'
+    - "'ntp' in ansible_facts.packages"
+
+- name: Generate ntpd sysconfig file
+  template:
+    src: ntpd.sysconfig.j2
+    dest: "{{ timesync_ntp_sysconfig_path }}"
+    backup: true
+    mode: "0644"
+  notify: Restart ntpd
+  register: __timesync_ntpd_sysconfig
+  when:
+    - timesync_mode == 1
+    - timesync_ntp_provider == 'ntp'
+    - "'ntp' in ansible_facts.packages"
+
+- name: Generate ptp4l.conf file
+  template:
+    src: ptp4l.conf.j2
+    dest: /etc/ptp4l.conf
+    backup: true
+    mode: "0644"
+  notify: Restart ptp4l
+  register: __timesync_ptp4l_conf
+  when:
+    - timesync_mode == 2
+    - "'linuxptp' in ansible_facts.packages"
+
+- name: Generate ptp4l sysconfig file
+  template:
+    src: ptp4l.sysconfig.j2
+    dest: "{{ timesync_ptp4l_sysconfig_path }}"
+    backup: true
+    mode: "0644"
+  notify: Restart ptp4l
+  register: __timesync_ptp4l_sysconfig
+  when:
+    - timesync_mode == 2
+    - "'linuxptp' in ansible_facts.packages"
+    - timesync_ptp4l_sysconfig_path | length > 0
+
+- name: Generate phc2sys sysconfig file
+  template:
+    src: phc2sys.sysconfig.j2
+    dest: /etc/sysconfig/phc2sys
+    backup: true
+    mode: "0644"
+  notify: Restart phc2sys
+  register: __timesync_phc2sys_sysconfig
+  when:
+    - timesync_mode == 2
+    - timesync_mode2_hwts
+    - "'linuxptp' in ansible_facts.packages"
+    - timesync_phc2sys_sysconfig_path | length > 0
+
+# wokeignore:rule=master
+- name: Generate timemaster.conf file
+  template:
+  # wokeignore:rule=master
+    src: timemaster.conf.j2
+  # wokeignore:rule=master
+    dest: "{{ timesync_timemaster_config_path }}"
+    backup: true
+    mode: "0644"
+# wokeignore:rule=master
+  notify: Restart timemaster
+  register: __timesync_timemstr_conf
+  when:
+    - timesync_mode == 3
+    - "'linuxptp' in ansible_facts.packages"
+
+- name: Update network sysconfig file
+  lineinfile:
+    dest: /etc/sysconfig/network
+    create: true
+    backup: true
+    mode: "0644"
+    regexp: '^PEERNTP='
+    line: 'PEERNTP=no'
+  # yamllint disable-line rule:line-length
+    state: "{{ 'absent' if timesync_dhcp_ntp_servers else 'present' }}" # noqa args[module]
+  notify: Restart {{ timesync_ntp_provider + 'd' }}
+  register: __timesync_network_sysconfig
+  when:
+    - timesync_mode == 1
+    - ansible_facts['os_family'] == 'RedHat'
+
+- name: Disable chronyd
+  service:
+    name: chronyd
+    state: "{{ 'stopped' if __timesync_is_booted else omit }}"
+    enabled: false
+  when:
+    - timesync_mode != 1 or timesync_ntp_provider != 'chrony'
+    - "'chronyd' in timesync_services"
+  register: __disable_result
+  failed_when:
+    - __disable_result is failed
+    - not __disable_result.msg is match( 'Could not find the requested service chronyd:')
+
+- name: Disable ntpd
+  service:
+    name: ntpd
+    state: "{{ 'stopped' if __timesync_is_booted else omit }}"
+    enabled: false
+  when:
+    - timesync_mode != 1 or timesync_ntp_provider != 'ntp'
+    - "'ntpd' in timesync_services"
+  register: __disable_result
+  failed_when:
+    - __disable_result is failed
+    - not __disable_result.msg is match( 'Could not find the requested service ntpd:')
+
+- name: Disable ntpdate
+  service:
+    name: ntpdate
+    state: "{{ 'stopped' if __timesync_is_booted else omit }}"
+    enabled: false
+  when: "'ntpdate' in timesync_services"
+  register: __disable_result
+  failed_when:
+    - __disable_result is failed
+    - not __disable_result.msg is match( 'Could not find the requested service ntpdate:')
+
+- name: Disable sntp
+  service:
+    name: sntp
+    state: "{{ 'stopped' if __timesync_is_booted else omit }}"
+    enabled: false
+  when: "'sntp' in timesync_services"
+  register: __disable_result
+  failed_when:
+    - __disable_result is failed
+    - not __disable_result.msg is match( 'Could not find the requested service sntp:')
+
+- name: Disable ptp4l
+  service:
+    name: ptp4l
+    state: "{{ 'stopped' if __timesync_is_booted else omit }}"
+    enabled: false
+  when:
+    - timesync_mode != 2
+    - "'ptp4l' in timesync_services"
+  register: __disable_result
+  failed_when:
+    - __disable_result is failed
+    - not __disable_result.msg is match( 'Could not find the requested service ptp4l:')
+
+- name: Disable phc2sys
+  service:
+    name: phc2sys
+    state: "{{ 'stopped' if __timesync_is_booted else omit }}"
+    enabled: false
+  when:
+    - timesync_mode != 2 or not timesync_mode2_hwts
+    - "'phc2sys' in timesync_services"
+  register: __disable_result
+  failed_when:
+    - __disable_result is failed
+    - not __disable_result.msg is match( 'Could not find the requested service phc2sys:')
+
+# wokeignore:rule=master
+- name: Disable timemaster
+  vars:
+  # wokeignore:rule=master
+    __timemstr: timemaster
+  service:
+    name: "{{ __timemstr }}"
+    state: "{{ 'stopped' if __timesync_is_booted else omit }}"
+    enabled: false
+  when:
+    - timesync_mode != 3
+    - __timemstr in timesync_services
+  register: __disable_result
+  failed_when:
+    - __disable_result is failed
+    - not __disable_result.msg is match( 'Could not find the requested service ' ~ __timemstr ~ ':')
+
+- name: Enable chronyd
+  service:
+    name: chronyd
+    state: "{{ 'started' if __timesync_is_booted else omit }}"
+    enabled: true
+  when:
+    - timesync_mode == 1
+    - timesync_ntp_provider == 'chrony'
+
+- name: Enable ntpd
+  service:
+    name: ntpd
+    state: "{{ 'started' if __timesync_is_booted else omit }}"
+    enabled: true
+  when:
+    - timesync_mode == 1
+    - timesync_ntp_provider == 'ntp'
+
+- name: Enable ptp4l
+  service:
+    name: ptp4l
+    state: "{{ 'started' if __timesync_is_booted else omit }}"
+    enabled: true
+  when: timesync_mode == 2
+
+- name: Enable phc2sys
+  service:
+    name: phc2sys
+    state: "{{ 'started' if __timesync_is_booted else omit }}"
+    enabled: true
+  when:
+    - timesync_mode == 2
+    - timesync_mode2_hwts
+
+# wokeignore:rule=master
+- name: Enable timemaster
+  service:
+  # wokeignore:rule=master
+    name: timemaster
+    state: "{{ 'started' if __timesync_is_booted else omit }}"
+    enabled: true
+  when: timesync_mode == 3
+
+- name: Restart chronyd now if timesync_restart_immediate is true
+  service:
+    name: chronyd
+    state: restarted
+  when:
+    - timesync_restart_immediate | bool
+    - __timesync_is_booted | d(false)
+    - timesync_mode == 1
+    - timesync_ntp_provider == 'chrony'
+    - __timesync_chrony_keys_file is changed or __timesync_chrony_keys_removed is changed or __timesync_chrony_conf is changed or __timesync_chronyd_sysconfig is changed or __timesync_network_sysconfig is changed
+
+- name: Restart ntpd now if timesync_restart_immediate is true
+  service:
+    name: ntpd
+    state: restarted
+  when:
+    - timesync_restart_immediate | bool
+    - __timesync_is_booted | d(false)
+    - timesync_mode == 1
+    - timesync_ntp_provider == 'ntp'
+    - __timesync_ntp_conf is changed or __timesync_ntpd_sysconfig is changed or __timesync_network_sysconfig is changed
+
+- name: Restart ptp4l now if timesync_restart_immediate is true
+  service:
+    name: ptp4l
+    state: restarted
+  when:
+    - timesync_restart_immediate | bool
+    - __timesync_is_booted | d(false)
+    - timesync_mode == 2
+    - __timesync_ptp4l_conf is changed or __timesync_ptp4l_sysconfig is changed
+
+- name: Restart phc2sys now if timesync_restart_immediate is true
+  service:
+    name: phc2sys
+    state: restarted
+  when:
+    - timesync_restart_immediate | bool
+    - __timesync_is_booted | d(false)
+    - timesync_mode == 2
+    - __timesync_phc2sys_sysconfig is changed
+
+# wokeignore:rule=master
+- name: Restart timemaster now if timesync_restart_immediate is true
+  service:
+  # wokeignore:rule=master
+    name: timemaster
+    state: restarted
+  when:
+    - timesync_restart_immediate | bool
+    - __timesync_is_booted | d(false)
+    - timesync_mode == 3
+    - __timesync_chrony_keys_file is changed or __timesync_chrony_keys_removed is changed or __timesync_chrony_conf is changed or __timesync_ntp_conf is changed or __timesync_timemstr_conf is changed
+
+- name: Record role success fingerprint
+  fedora.linux_system_roles.sr_fingerprint:
+    status: success
+    role_name: timesync
+    role_path: "{{ role_path }}"
+    ansible_play_hosts_all: "{{ ansible_play_hosts_all }}"
+    distribution: "{{ ansible_facts['distribution'] }}"
+    distribution_version: "{{ ansible_facts['distribution_version'] }}"
+    write_log_file: "{{ __timesync_write_log_file }}"

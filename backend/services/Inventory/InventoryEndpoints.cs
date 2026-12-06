@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using DepiGb.Shared;
 using Inventory.DTOs;
 using Inventory.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -10,18 +12,24 @@ public static class InventoryEndpoints
 
     public static RouteGroupBuilder MapInventoryEndpoints(this IEndpointRouteBuilder routes)
     {
-        var group = routes.MapGroup("/api/inventory").WithTags("Inventory");
+        var group = routes.MapGroup("/api/inventory").WithTags("Inventory").RequireAuthorization(Policies.OperateInventory);
 
         group.MapPost("/stock-in", async (
             StockOperationRequest request,
             StockService service,
+            ProductClient products,
+            ClaimsPrincipal user,
             [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
             CancellationToken ct) =>
         {
+            request = request with { PerformedBy = user.Identity?.Name };
             var validation = InventoryRequestValidation.ValidateStockChange(
                 request.ProductId, request.Location, request.Quantity, request.Reason,
                 request.Reference, request.PerformedBy, request.Threshold, idempotencyKey);
             if (validation is not null) return validation;
+
+            var productError = await ProductGuard.CheckAsync(request.ProductId, products, ct);
+            if (productError is not null) return productError;
 
             var (movement, error) = await service.StockInAsync(request, idempotencyKey, ct);
             return error is null ? Results.Ok(movement) : Results.Conflict(error);
@@ -30,9 +38,11 @@ public static class InventoryEndpoints
         group.MapPost("/stock-out", async (
             StockOperationRequest request,
             StockService service,
+            ClaimsPrincipal user,
             [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
             CancellationToken ct) =>
         {
+            request = request with { PerformedBy = user.Identity?.Name };
             var validation = InventoryRequestValidation.ValidateStockChange(
                 request.ProductId, request.Location, request.Quantity, request.Reason,
                 request.Reference, request.PerformedBy, request.Threshold, idempotencyKey);
@@ -47,9 +57,11 @@ public static class InventoryEndpoints
         group.MapPost("/adjustments", async (
             AdjustStockRequest request,
             StockService service,
+            ClaimsPrincipal user,
             [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
             CancellationToken ct) =>
         {
+            request = request with { PerformedBy = user.Identity?.Name };
             var validation = InventoryRequestValidation.ValidateAdjustment(
                 request.ProductId, request.Location, request.QuantityDelta, request.Reason,
                 request.Reference, request.PerformedBy, idempotencyKey);
@@ -64,13 +76,19 @@ public static class InventoryEndpoints
         group.MapPost("/transfers", async (
             TransferStockRequest request,
             StockService service,
+            ProductClient products,
+            ClaimsPrincipal user,
             [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
             CancellationToken ct) =>
         {
+            request = request with { PerformedBy = user.Identity?.Name };
             var validation = InventoryRequestValidation.ValidateTransfer(
                 request.ProductId, request.FromLocation, request.ToLocation, request.Quantity,
                 request.Reason, request.Reference, request.PerformedBy, idempotencyKey);
             if (validation is not null) return validation;
+
+            var productError = await ProductGuard.CheckAsync(request.ProductId, products, ct);
+            if (productError is not null) return productError;
 
             var (movements, error, notFound) = await service.TransferAsync(request, idempotencyKey, ct);
             if (notFound)
@@ -226,4 +244,20 @@ internal static class InventoryRequestValidation
                 "invalid_idempotency_key", "Idempotency-Key must be at most 128 characters."));
         return null;
     }
+}
+
+internal static class ProductGuard
+{
+    /// <summary>Null when the product is active; otherwise the error to return. An unreachable Product service is a technical failure (503), not a business rejection.</summary>
+    // shortcut: a retry of an already-processed request is also blocked if the product was deactivated since; replay before checking if that matters.
+    public static async Task<IResult?> CheckAsync(Guid productId, ProductClient products, CancellationToken ct) =>
+        await products.GetStatusAsync(productId, ct) switch
+        {
+            ProductStatus.Active => null,
+            ProductStatus.NotFound => Results.NotFound(new ApiError("product_not_found", "Product was not found.")),
+            ProductStatus.Inactive => Results.Conflict(new ApiError("product_inactive", "Product is inactive.")),
+            _ => Results.Json(
+                new ApiError("product_service_unavailable", "Product service is unavailable. Try again later."),
+                statusCode: StatusCodes.Status503ServiceUnavailable)
+        };
 }

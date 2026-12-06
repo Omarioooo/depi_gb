@@ -23,6 +23,13 @@ public sealed class ProductItem
 
     public bool IsActive { get; set; } = true;
 
+    /// <summary>Username from the caller's token; null if the product predates auditing.</summary>
+    [MaxLength(200)]
+    public string? CreatedBy { get; set; }
+
+    [MaxLength(200)]
+    public string? UpdatedBy { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;

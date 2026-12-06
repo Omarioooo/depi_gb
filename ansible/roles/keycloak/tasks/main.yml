@@ -14,3 +14,11 @@
 - name: Grant the admin client its realm-management roles
   ansible.builtin.import_tasks: admin_client_roles.yml
   when: not ansible_check_mode
+
+- name: Create the default users
+  ansible.builtin.import_tasks: users.yml
+  when: skipped
+  
+- name: Sync the Auth Service Keycloak settings
+  ansible.builtin.import_tasks: auth_env.yml
+  when: not ansible_check_mode

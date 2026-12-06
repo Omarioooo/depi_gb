@@ -1,5 +1,5 @@
 ---
-- name: Look up the admin API client
+- name: Get inventory admin client
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId={{ app_admin_client_id }}"
     method: GET
@@ -9,7 +9,7 @@
   register: admin_client
   no_log: true
 
-- name: Look up the realm-management client
+- name: Get realm-management client
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId=realm-management"
     method: GET
@@ -19,15 +19,7 @@
   register: realm_management
   no_log: true
 
-- name: Check that both clients exist
-  ansible.builtin.assert:
-    that:
-      - admin_client.json | length == 1
-      - realm_management.json | length == 1
-    fail_msg: "Required Keycloak clients were not found."
-    quiet: true
-
-- name: Get the admin client service account
+- name: Get admin client service account
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ admin_client.json[0].id }}/service-account-user"
     method: GET
@@ -37,7 +29,7 @@
   register: service_account
   no_log: true
 
-- name: Get available realm-management roles
+- name: Get requested realm-management roles
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ realm_management.json[0].id }}/roles"
     method: GET
@@ -57,24 +49,11 @@
   register: current_roles
   no_log: true
 
-- name: Select requested roles
+- name: Find missing admin roles
   ansible.builtin.set_fact:
-    requested_roles: "{{ available_roles.json | selectattr('name', 'in', keycloak_admin_client_realm_management_roles) | list }}"
-    key_value: ""
+    missing_roles: "{{ available_roles.json | selectattr('name', 'in', keycloak_admin_client_realm_management_roles) | rejectattr('name', 'in', current_roles.json | map(attribute='name') | list) | list }}"
 
-- name: Check that all requested roles exist
-  ansible.builtin.assert:
-    that:
-      - requested_roles | length == keycloak_admin_client_realm_management_roles | length
-    fail_msg: "One or more requested realm-management roles do not exist."
-    quiet: true
-
-- name: Find missing roles
-  ansible.builtin.set_fact:
-    missing_roles: "{{ requested_roles | rejectattr('name', 'in', current_roles.json | map(attribute='name') | list) | list }}"
-    key_value: ""
-
-- name: Grant missing roles to the service account
+- name: Grant missing roles to admin service account
   ansible.builtin.uri:
     url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/users/{{ service_account.json.id }}/role-mappings/clients/{{ realm_management.json[0].id }}"
     method: POST

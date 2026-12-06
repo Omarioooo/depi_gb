@@ -257,4 +257,4 @@ trivy-results.*
 .opencode/*
 AGENTS.md
 .freebuff/
-.claude/
+.claude

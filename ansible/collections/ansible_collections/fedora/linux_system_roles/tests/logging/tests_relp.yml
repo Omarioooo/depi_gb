@@ -1,0 +1,468 @@
+---
+- name: Test the server/client configuration using tls relp
+  hosts: all
+  tags:
+    - tests::uses_selinux
+  vars:
+    __test_cert_name: logging_cert
+    __test_ca_cert: "{{ __test_pki_path }}/certs/{{ __test_cert_name }}.crt"
+    __test_key: "{{ __test_pki_path }}/private/{{ __test_cert_name }}.key"
+    __test_cert: "{{ __test_pki_path }}/certs/{{ __test_cert_name }}.crt"
+    __test_relp_server0: /etc/rsyslog.d/11-input-relp-relp_server0.conf
+    __test_relp_server1: /etc/rsyslog.d/11-input-relp-relp_server1.conf
+    __test_relp_client0: /etc/rsyslog.d/31-output-relp-relp_client0.conf
+    __test_relp_client1: /etc/rsyslog.d/31-output-relp-relp_client1.conf
+    __test_relp_server_plain: /etc/rsyslog.d/11-input-relp-relp_server_plain.conf
+    __test_relp_client_plain: /etc/rsyslog.d/31-output-relp-relp_client_plain.conf
+    __test_relp_global: /etc/rsyslog.d/00-global.conf
+    logging_max_message_size: 16384
+    logging_preserve_fqdn: true
+    __default_system_log: /var/log/messages
+  tasks:
+    - name: Set the PKI path the certificate role uses on the platform
+      set_fact:
+        __test_pki_path: "{{ '/etc/ssl' if ansible_facts['os_family'] == 'Suse' else '/etc/pki/tls' }}"
+
+  # TEST CASE 0
+  # Note: Create a self-signed cert just for the "unit" test.
+  #       In the real configuration, CA cert managed by IPA is required.
+    - name: Set firewall and selinux to true
+      set_fact:
+        logging_manage_firewall: true
+        logging_manage_selinux: true
+
+    - name: "TEST CASE 0; Test the server configuration containing tls tcp, plain tcp and udp connection"
+      vars:
+        logging_certificates:
+          - name: logging_cert
+            dns: ['localhost', 'www.example.com']
+            ca: self-sign
+        logging_inputs:
+          - name: system_input
+            type: basics
+          - name: relp_server0
+            type: relp
+            port: 6514
+            tls: true
+            ca_cert: "{{ __test_ca_cert }}"
+            cert: "{{ __test_cert }}"
+            private_key: "{{ __test_key }}"
+            pki_authmode: name
+            permitted_clients:
+              - '*.client.com'
+              - '*.example.com'
+          - name: relp_server1
+            type: relp
+            port: 20514
+            tls: true
+            ca_cert: "{{ __test_ca_cert }}"
+            cert: "{{ __test_cert }}"
+            private_key: "{{ __test_key }}"
+            pki_authmode: name
+        logging_outputs:
+          - name: files_output
+            type: files
+          - name: forwards_output
+            type: forwards
+            target: host@domain
+            tcp_port: 1514
+        logging_flows:
+          - name: flows
+            inputs: [system_input, relp_server0, relp_server1]
+            outputs: [files_output, forwards_output]
+        __sr_public: true
+      include_tasks: tasks/run_role_with_clear_facts.yml
+    - name: "Force all notified handlers to run at this point, not waiting for normal sync points"
+      meta: flush_handlers
+
+    - name: Ensure config file size and counts
+      vars:
+        __conf_count: 10
+        __conf_size: less
+        __conf_files:
+          - "{{ __test_relp_server0 }}"
+          - "{{ __test_relp_server1 }}"
+        __check_systemctl_status: true
+      include_tasks: tasks/check_daemon_config_files.yml
+
+    - name: Install lsof
+      package:
+        name: lsof
+        state: present
+        use: "{{ (__logging_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+
+    - name: Check lsof outputs for rsyslogd
+      shell: |-
+        set -euo pipefail
+        lsof -i -nP | grep rsyslogd
+      register: __result
+      changed_when: false
+
+    - name: Show lsof output
+      debug:
+        msg: "lsof returned {{ __result.stdout }}"
+
+    - name: Check port 6514, 20514 are open for TCP
+      shell: |-
+        set -euo pipefail
+        lsof -i -nP | grep rsyslogd | grep TCP | grep {{ item }}
+      loop: [6514, 20514]
+      changed_when: false
+
+  # yamllint disable rule:line-length
+    - name: Check the flows in relp_server0 - 0
+      shell: |-
+        set -euo pipefail
+        grep '$inputname == "relp_server0"' "{{ __test_relp_server0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "2"
+
+    - name: Check the flows in relp_server0 - 1
+      shell: |-
+        set -euo pipefail
+        grep -A 2 '$inputname == "relp_server0"' "{{ __test_relp_server0 }}" | grep "call files_output" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check the ca cert in relp_server0 - 0
+      shell: |-
+        set -euo pipefail
+        grep 'tls.cacert="{{ __test_ca_cert }}"' "{{ __test_relp_server0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check the ca cert in relp_server0 - 1
+      stat:
+        path: "{{ __test_ca_cert }}"
+
+    - name: Check the cert in relp_server0 - 0
+      shell: |-
+        set -euo pipefail
+        grep 'tls.mycert="{{ __test_cert }}"' "{{ __test_relp_server0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check the cert in relp_server0 - 1
+      stat:
+        path: "{{ __test_cert }}"
+
+    - name: Check the private key in relp_server0 - 0
+      shell: |-
+        set -euo pipefail
+        grep 'tls.myprivkey="{{ __test_key }}"' "{{ __test_relp_server0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check the private key in relp_server0 - 1
+      stat:
+        path: "{{ __test_key }}"
+
+    - name: Check tls.permittedpeer in relp_server0
+      shell: |-
+        set -euo pipefail
+        grep 'tls.permittedpeer=\["\*.client.com","\*.example.com"\]' "{{ __test_relp_server0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check tls.permittedpeer in relp_server1
+      shell: >-
+        set -euo pipefail;
+        grep
+        "tls.permittedpeer=\[\"\*.{{ __logging_domain }}\"\]" "{{ __test_relp_server1 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+  # yamllint enable rule:line-length
+
+  # maxDataSize is not supported on EL 7
+    - name: Check maxDataSize is logging_max_message_size
+      command: >-
+        grep -c 'maxDataSize="{{ logging_max_message_size }}"'
+        {{ __test_relp_server0 }}
+      changed_when: false
+      register: __result
+      failed_when: __result.stdout != "1"
+      when:
+        - ansible_facts['distribution'] in ['CentOS', 'RedHat']
+        - ansible_facts['distribution_major_version'] is version('7', '>')
+
+    - name: Check preserveFQDN is on
+      command: grep -c 'preserveFQDN="on"' {{ __test_relp_global }}
+      changed_when: false
+      register: __result
+      failed_when: __result.stdout != "1"
+
+    - name: Check ports managed by firewall and selinux
+      include_tasks: tasks/check_firewall_selinux.yml
+
+    - name: Set firewall and selinux to false for cleanup
+      set_fact:
+        logging_manage_firewall: false
+        logging_manage_selinux: false
+
+    - name: END TEST CASE 0; Clean up the deployed config
+      vars:
+        logging_purge_confs: true
+        logging_inputs: []
+        logging_outputs: []
+        logging_flows: []
+        __sr_public: true
+      include_tasks: tasks/run_role_with_clear_facts.yml
+    - name: "Force all notified handlers to run at this point, not waiting for normal sync points - 2"
+      meta: flush_handlers
+
+    - name: Check ports managed by firewall and selinux - 2
+      include_tasks: tasks/check_firewall_selinux.yml
+
+  # TEST CASE 1
+  # Note: Create a self-signed cert just for the "unit" test.
+  #       In the real configuration, CA cert managed by IPA is required.
+    - name: Set firewall true and selinux false
+      set_fact:
+        logging_manage_firewall: true
+        logging_manage_selinux: true
+
+    - name: TEST CASE 1; Test the client configuration using tls relp
+      vars:
+        logging_enabled: true
+        logging_certificates:
+          - name: logging_cert
+            dns: ['localhost', 'www.example.com']
+            ca: self-sign
+        logging_inputs:
+          - name: system_input
+            type: basics
+        logging_outputs:
+          - name: relp_client0
+            type: relp
+            target: localhost
+            port: 6514
+            tls: true
+            ca_cert: "{{ __test_ca_cert }}"
+            cert: "{{ __test_cert }}"
+            private_key: "{{ __test_key }}"
+            pki_authmode: name
+            permitted_servers:
+              - '*.server.com'
+              - '*.example.com'
+          - name: relp_client1
+            type: relp
+            target: localhost
+            port: 7514
+            tls: true
+            ca_cert: "{{ __test_ca_cert }}"
+            cert: "{{ __test_cert }}"
+            private_key: "{{ __test_key }}"
+            pki_authmode: name
+        logging_flows:
+          - name: flows
+            inputs: [system_input]
+            outputs: [relp_client0, relp_client1]
+        __sr_public: true
+      include_tasks: tasks/run_role_with_clear_facts.yml
+    - name: "Force all notified handlers to run at this point, not waiting for normal sync points - 3"
+      meta: flush_handlers
+
+    - name: Ensure config file size and counts - 2
+      vars:
+        __conf_count: 8
+        __conf_size: less
+        __conf_files:
+          - "{{ __test_relp_client0 }}"
+          - "{{ __test_relp_client1 }}"
+        __check_systemctl_status: false
+      include_tasks: tasks/check_daemon_config_files.yml
+
+    - name: Check the port in relp_client1
+      shell: |-
+        set -euo pipefail
+        grep "7514" "{{ __test_relp_client1 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+  # yamllint disable rule:line-length
+    - name: Check the ca cert in relp_client0 - 0
+      shell: |-
+        set -euo pipefail
+        grep 'tls.cacert="{{ __test_ca_cert }}"' "{{ __test_relp_client0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check the ca cert in relp_client0 - 1
+      stat:
+        path: "{{ __test_ca_cert }}"
+
+    - name: Check the cert in relp_client0 - 0
+      shell: |-
+        set -euo pipefail
+        grep 'tls.mycert="{{ __test_cert }}"' "{{ __test_relp_client0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check the cert in relp_client0 - 1
+      stat:
+        path: "{{ __test_cert }}"
+
+    - name: Check the private key in relp_client0 - 0
+      shell: |-
+        set -euo pipefail
+        grep 'tls.myprivkey="{{ __test_key }}"' "{{ __test_relp_client0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check the private key in relp_client0 - 1
+      stat:
+        path: "{{ __test_key }}"
+
+    - name: Check tls.permittedpeer in relp_client0
+      shell: |-
+        set -euo pipefail
+        grep 'tls.permittedpeer=\["\*.server.com","\*.example.com"\]' "{{ __test_relp_client0 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+
+    - name: Check tls.permittedpeer in relp_client1
+      shell: >-
+        set -euo pipefail;
+        grep
+        "tls.permittedpeer=\[\"\*.{{ __logging_domain }}\"\]" "{{ __test_relp_client1 }}" | wc -l
+      register: __result
+      changed_when: false
+      failed_when: __result.stdout != "1"
+  # yamllint enable rule:line-length
+
+    - name: Check ports managed by firewall and selinux - 3
+      include_tasks: tasks/check_firewall_selinux.yml
+
+    - name: Set firewall and selinux to false for cleanup - 2
+      set_fact:
+        logging_manage_firewall: false
+        logging_manage_selinux: false
+
+    - name: END TEST CASE 1; Clean up the deployed config
+      vars:
+        logging_purge_confs: true
+        logging_inputs: []
+        logging_outputs: []
+        logging_flows: []
+        __sr_public: true
+      include_tasks: tasks/run_role_with_clear_facts.yml
+    - name: "Force all notified handlers to run at this point, not waiting for normal sync points - 4"
+      meta: flush_handlers
+
+    - name: Stop tracking certificate
+      command: getcert stop-tracking -f {{ __test_ca_cert }}
+      changed_when: false
+
+    - name: Clean up pki files
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ __test_ca_cert }}"
+        - "{{ __test_key }}"
+        - "{{ __test_cert }}"
+
+    - name: Check ports managed by firewall and selinux - 4
+      include_tasks: tasks/check_firewall_selinux.yml
+
+    - name: Assert {{ __default_system_log }}
+      include_tasks: tasks/assert_varlogmessages.yml
+
+  # TEST CASE 2
+    - name: Set firewall and selinux to true - 2
+      set_fact:
+        logging_manage_firewall: true
+        logging_manage_selinux: true
+
+    - name: Test case 2
+      block:
+        - name: "TEST CASE 2; Test the server and client configuration using relp with tls: false and no cert data are given"
+          vars:
+            logging_inputs:
+              - name: system_input
+                type: basics
+              - name: relp_server_plain
+                type: relp
+                port: 6514
+                tls: false
+            logging_outputs:
+              - name: files_output
+                type: files
+              - name: relp_client_plain
+                type: relp
+                target: localhost
+                port: 6514
+                tls: false
+            logging_flows:
+              - name: flows
+                inputs: [system_input]
+                outputs: [files_output, relp_client_plain]
+              - name: flows1
+                inputs: [relp_server_plain]
+                outputs: [files_output]
+            __sr_public: true
+          include_tasks: tasks/run_role_with_clear_facts.yml
+
+        - name: "Force all notified handlers to run at this point, not waiting for normal sync points - 5"
+          meta: flush_handlers
+
+        - name: Ensure config file size and counts - 3
+          vars:
+            __conf_count: 10
+            __conf_size: less
+            __conf_files:
+              - "{{ __test_relp_server_plain }}"
+              - "{{ __test_relp_client_plain }}"
+            __check_systemctl_status: true
+          include_tasks: tasks/check_daemon_config_files.yml
+
+        - name: Check no tls parameters in {{ __test_relp_server_plain }}
+          command: /bin/grep 'tls' {{ __test_relp_server_plain }}
+          register: __result
+          changed_when: false
+          failed_when: __result.rc != 1
+
+        - name: Check no tls parameters in {{ __test_relp_client_plain }}
+          command: /bin/grep 'tls' {{ __test_relp_client_plain }}
+          register: __result
+          changed_when: false
+          failed_when: __result.rc != 1
+
+        - name: Check ports managed by firewall and selinux - 5
+          include_tasks: tasks/check_firewall_selinux.yml
+
+      always:
+        - name: Set firewall and selinux to false for cleanup - 3
+          set_fact:
+            logging_manage_firewall: false
+            logging_manage_selinux: false
+          tags: tests::cleanup
+
+        - name: END TEST CASE 2; Clean up the deployed config
+          vars:
+            logging_purge_confs: true
+            logging_inputs: []
+            logging_outputs: []
+            logging_flows: []
+            __sr_public: true
+          include_tasks: tasks/run_role_with_clear_facts.yml
+          tags: tests::cleanup
+
+        - name: "Force all notified handlers to run at this point, not waiting for normal sync points - 6"
+          meta: flush_handlers
+          tags: tests::cleanup
+
+    - name: Check ports managed by firewall and selinux - 6
+      include_tasks: tasks/check_firewall_selinux.yml

@@ -17,6 +17,8 @@ public sealed class ProductDbContext(DbContextOptions<ProductDbContext> options)
         product.Property(p => p.Category).HasMaxLength(100).IsRequired();
         product.Property(p => p.UnitOfMeasure).HasMaxLength(40).IsRequired();
         product.Property(p => p.Description).HasMaxLength(2000);
+        product.Property(p => p.CreatedBy).HasMaxLength(200);
+        product.Property(p => p.UpdatedBy).HasMaxLength(200);
         product.Property(p => p.CreatedAt).IsRequired();
         product.Property(p => p.UpdatedAt).IsRequired();
     }
