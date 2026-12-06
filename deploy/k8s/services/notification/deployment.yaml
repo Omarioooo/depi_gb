@@ -24,7 +24,7 @@ spec:
         - name: POSTGRES_PASSWORD
           valueFrom: { secretKeyRef: { name: depi-secrets, key: POSTGRES_PASSWORD } }
         - name: ConnectionStrings__Notifications
-          value: "Host=postgres;Database=notification_db;Username=postgres;Password=$(POSTGRES_PASSWORD)"
+          value: "Host=postgres.depi-gb-infra;Database=notification_db;Username=postgres;Password=$(POSTGRES_PASSWORD)"
         - name: RabbitMq__Host
           valueFrom: { configMapKeyRef: { name: depi-config, key: RABBITMQ_HOST } }
         - name: RabbitMq__User

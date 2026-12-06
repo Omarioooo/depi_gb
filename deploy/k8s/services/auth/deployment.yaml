@@ -20,6 +20,8 @@ spec:
         ports:
         - containerPort: 8080
         env:
+        - name: Keycloak__BaseUrl
+          valueFrom: { configMapKeyRef: { name: depi-config, key: KEYCLOAK_BASE_URL } }
         - name: Keycloak__Realm
           valueFrom: { configMapKeyRef: { name: depi-config, key: KEYCLOAK_REALM } }
         - name: Keycloak__ClientId

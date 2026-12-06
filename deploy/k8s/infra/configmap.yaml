@@ -1,0 +1,12 @@
+# Settings for Postgres, RabbitMQ and Keycloak that are not secret. Secrets live in infra/secret.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infra-config
+  namespace: depi-gb-infra
+data:
+  POSTGRES_USER: postgres
+  KEYCLOAK_DB_NAME: keycloak_db
+  KEYCLOAK_DB_USER: keycloak_service
+  # Keycloak puts this in every token's issuer; the services' KEYCLOAK_ISSUER must match it.
+  KC_HOSTNAME: http://keycloak.depi-gb-infra:8080

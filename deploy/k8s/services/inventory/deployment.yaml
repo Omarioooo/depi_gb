@@ -24,7 +24,7 @@ spec:
         - name: POSTGRES_PASSWORD
           valueFrom: { secretKeyRef: { name: depi-secrets, key: POSTGRES_PASSWORD } }
         - name: ConnectionStrings__Inventory
-          value: "Host=postgres;Database=inventory_db;Username=postgres;Password=$(POSTGRES_PASSWORD)"
+          value: "Host=postgres.depi-gb-infra;Database=inventory_db;Username=postgres;Password=$(POSTGRES_PASSWORD)"
         - name: Services__Product
           valueFrom: { configMapKeyRef: { name: depi-config, key: PRODUCT_SERVICE_URL } }
         - name: RabbitMq__Host

@@ -1,0 +1,19 @@
+# The cluster's one entry point. Everything goes to the gateway, which serves the dashboard
+# and routes /api itself. Needs an ingress-nginx controller (minikube addons enable ingress).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gateway
+  namespace: depi-gb-services
+spec:
+  ingressClassName: nginx
+  rules:
+  - http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: gateway
+            port:
+              number: 8080
