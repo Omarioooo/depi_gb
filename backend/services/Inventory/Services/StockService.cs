@@ -23,7 +23,9 @@ public sealed class StockService(InventoryDbContext db)
         var (replayed, replayError, isReplay) = await ReplayAsync(key, cancellationToken);
         if (isReplay) return (replayed, replayError);
 
-        var location = request.Location.Trim();
+        var location = await ResolveLocationAsync(request.Location, cancellationToken);
+        if (location is null) return (null, UnknownLocation(request.Location));
+
         var item = await db.StockItems
             .FirstOrDefaultAsync(s => s.ProductId == request.ProductId && s.Location == location, cancellationToken);
 
@@ -125,7 +127,8 @@ public sealed class StockService(InventoryDbContext db)
         if (isReplay) return (replayed is null ? null : [replayed], replayError, false);
 
         var fromLocation = request.FromLocation.Trim();
-        var toLocation = request.ToLocation.Trim();
+        var toLocation = await ResolveLocationAsync(request.ToLocation, cancellationToken);
+        if (toLocation is null) return (null, UnknownLocation(request.ToLocation), false);
 
         var source = await db.StockItems
             .FirstOrDefaultAsync(s => s.ProductId == request.ProductId && s.Location == fromLocation, cancellationToken);
@@ -281,6 +284,16 @@ public sealed class StockService(InventoryDbContext db)
 
     private static string? NormalizeKey(string? key) =>
         string.IsNullOrWhiteSpace(key) ? null : key.Trim();
+
+    /// <summary>Finds the saved location for what the caller typed (any letter case) and returns its stored spelling.</summary>
+    private Task<string?> ResolveLocationAsync(string input, CancellationToken cancellationToken)
+    {
+        var wanted = input.Trim().ToLower();
+        return db.Locations.Where(l => l.Code.ToLower() == wanted).Select(l => l.Code).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private static ApiError UnknownLocation(string input) =>
+        new("unknown_location", $"Location '{input.Trim()}' does not exist. Ask a manager to add it first.");
 
     private static bool IsUniqueViolation(DbUpdateException exception) =>
         exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };

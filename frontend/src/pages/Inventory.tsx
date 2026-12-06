@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, query, useApi, when, type ApiError, type Page, type Product, type StockItem, type StockMovement } from "../api";
+import { api, query, useApi, when, type ApiError, type Page, type Product, type StockItem, type StockMovement, type StorageLocation } from "../api";
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
 import { FormError, Modal } from "../components/Modal";
@@ -21,10 +21,32 @@ export function useProducts() {
   return { products: data?.items.filter((p) => p.isActive) ?? [], name: (id: string) => byId.get(id)?.name ?? id.slice(0, 8) };
 }
 
+export function useLocations() {
+  return useApi<StorageLocation[]>("/api/inventory/locations");
+}
+
+export function LocationSelect({ name, value, onChange, required, disabled, anyLabel, label = "Location" }: {
+  name: string; value?: string; onChange?: (code: string) => void; required?: boolean; disabled?: boolean; anyLabel?: string; label?: string;
+}) {
+  const { data } = useLocations();
+  const controlled = onChange ? { value: value ?? "", onChange: (e: React.ChangeEvent<HTMLSelectElement>) => onChange(e.target.value) } : { defaultValue: value ?? "" };
+  return (
+    <select name={name} required={required} disabled={disabled} aria-label={label} {...controlled}>
+      <option value="">{anyLabel ?? "Choose a location…"}</option>
+      {data?.map((l) => (
+        <option key={l.id} value={l.code}>
+          {l.code}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function Inventory() {
   const user = useUser();
   const [params, setParams] = useSearchParams();
   const [operation, setOperation] = useState<Operation | null>(null);
+  const [managing, setManaging] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [version, setVersion] = useState(0);
   const catalog = useProducts();
@@ -40,6 +62,7 @@ export function Inventory() {
         <h1>Inventory</h1>
         {user?.canOperate && (
           <div className="row-actions">
+            {user.isManager && <button onClick={() => setManaging(true)}>Locations</button>}
             {(Object.keys(OPERATIONS) as Operation[]).map((op) => (
               <button key={op} className={op === "stock-in" ? "primary" : ""} onClick={() => setOperation(op)}>
                 {OPERATIONS[op]}
@@ -66,6 +89,8 @@ export function Inventory() {
 
       {/* version forces both lists to reload after an operation. */}
       {tab === "stock" ? <StockList key={version} catalog={catalog} /> : <History key={version} catalog={catalog} />}
+
+      {managing && <LocationsDialog onClose={() => setManaging(false)} />}
 
       {operation && (
         <OperationForm
@@ -140,7 +165,7 @@ function StockList({ catalog }: { catalog: Catalog }) {
     <>
       <form className="filters" onSubmit={f.apply} key={f.params.toString()}>
         <ProductSelect products={catalog.products} value={f.get("productId")} allowAny />
-        <input name="location" placeholder="Location" defaultValue={f.get("location")} aria-label="Location" />
+        <LocationSelect name="location" value={f.get("location")} anyLabel="Any location" />
         <select name="stockStatus" defaultValue={f.get("stockStatus")} aria-label="Stock status">
           <option value="">Any status</option>
           <option value="in-stock">In stock</option>
@@ -188,7 +213,7 @@ function History({ catalog }: { catalog: Catalog }) {
     <>
       <form className="filters" onSubmit={f.apply} key={f.params.toString()}>
         <ProductSelect products={catalog.products} value={f.get("productId")} allowAny />
-        <input name="location" placeholder="Location" defaultValue={f.get("location")} aria-label="Location" />
+        <LocationSelect name="location" value={f.get("location")} anyLabel="Any location" />
         <select name="type" defaultValue={f.get("type")} aria-label="Movement type">
           <option value="">Any type</option>
           {["In", "Out", "Adjustment", "TransferOut", "TransferIn"].map((t) => (
@@ -271,17 +296,17 @@ function OperationForm({
           <div className="two">
             <label>
               From location
-              <input name="fromLocation" required maxLength={100} />
+              <LocationSelect name="fromLocation" required label="From location" />
             </label>
             <label>
               To location
-              <input name="toLocation" required maxLength={100} />
+              <LocationSelect name="toLocation" required label="To location" />
             </label>
           </div>
         ) : (
           <label>
             Location
-            <input name="location" required maxLength={100} placeholder="e.g. A-01" />
+            <LocationSelect name="location" required />
           </label>
         )}
 
@@ -323,6 +348,46 @@ function OperationForm({
           </button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+function LocationsDialog({ onClose }: { onClose: () => void }) {
+  const { data, reload } = useLocations();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formEl = event.currentTarget;
+    const code = String(new FormData(formEl).get("code") ?? "").trim();
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.post("/api/inventory/locations", { code });
+      formEl.reset();
+      reload();
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Modal title="Locations" onClose={onClose}>
+      <form onSubmit={add} className="form">
+        <label>
+          New location
+          <input name="code" required maxLength={100} placeholder="e.g. A-01" />
+        </label>
+        <FormError message={error} />
+        <div className="form-actions">
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? "Adding…" : "Add"}
+          </button>
+        </div>
+      </form>
+      <p className="muted">{data?.length ? data.map((l) => l.code).join(" · ") : "No locations yet."}</p>
     </Modal>
   );
 }

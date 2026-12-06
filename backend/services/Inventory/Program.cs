@@ -26,6 +26,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 
 builder.Services.AddScoped<StockService>();
+builder.Services.AddScoped<LocationService>();
 builder.Services.AddScoped<ListStockService>();
 builder.Services.AddScoped<GetStockItemService>();
 builder.Services.AddScoped<ListMovementsService>();

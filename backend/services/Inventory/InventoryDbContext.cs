@@ -4,6 +4,8 @@ namespace Inventory;
 
 public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> options) : DbContext(options)
 {
+    public DbSet<StorageLocation> Locations => Set<StorageLocation>();
+
     public DbSet<StockItem> StockItems => Set<StockItem>();
 
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
@@ -14,9 +16,20 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        var location = modelBuilder.Entity<StorageLocation>();
+        location.ToTable("locations");
+        location.HasKey(l => l.Id);
+        location.HasAlternateKey(l => l.Code);
+        location.Property(l => l.Code).HasMaxLength(100).IsRequired();
+        location.Property(l => l.CreatedAt).IsRequired();
+
         var stock = modelBuilder.Entity<StockItem>();
         stock.ToTable("stock_items");
         stock.HasKey(s => s.Id);
+        // Stock rows keep the location code as text (the API and events stay unchanged), but the
+        // database only accepts codes that exist in the locations table.
+        stock.HasOne<StorageLocation>().WithMany().HasForeignKey(s => s.Location).HasPrincipalKey(l => l.Code)
+            .OnDelete(DeleteBehavior.Restrict);
         stock.HasIndex(s => new { s.ProductId, s.Location }).IsUnique();
         stock.Property(s => s.ProductId).IsRequired();
         stock.Property(s => s.Location).HasMaxLength(100).IsRequired();
