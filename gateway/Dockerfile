@@ -11,8 +11,8 @@ RUN npm run build
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 # The image's entrypoint fills ${VAR}s in templates/ into conf.d/ at start, leaving nginx's own $variables alone.
 COPY gateway/nginx.conf /etc/nginx/templates/default.conf.template
-# Docker's embedded DNS and short service names; Kubernetes overrides both.
-ENV NGINX_RESOLVER=127.0.0.11 UPSTREAM_SUFFIX=""
+# Docker's embedded DNS, short service names and no trusted proxy; Kubernetes overrides all three.
+ENV NGINX_RESOLVER=127.0.0.11 UPSTREAM_SUFFIX="" TRUSTED_PROXY_CIDR=127.0.0.1/32
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:8080/health || exit 1

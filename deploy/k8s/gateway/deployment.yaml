@@ -25,6 +25,8 @@ spec:
           valueFrom: { configMapKeyRef: { name: depi-config, key: NGINX_RESOLVER } }
         - name: UPSTREAM_SUFFIX
           valueFrom: { configMapKeyRef: { name: depi-config, key: UPSTREAM_SUFFIX } }
+        - name: TRUSTED_PROXY_CIDR
+          valueFrom: { configMapKeyRef: { name: depi-config, key: TRUSTED_PROXY_CIDR } }
         resources:
           requests: { memory: "32Mi", cpu: "50m" }
           limits:   { memory: "128Mi", cpu: "500m" }

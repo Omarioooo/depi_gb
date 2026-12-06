@@ -78,7 +78,7 @@
                 <mxCell id="gateway_svc" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E1D5E7;strokeColor=#9673A6;strokeWidth=1.5;align=center;verticalAlign=middle;fontSize=13;fontColor=#38264A;" value="&lt;b&gt;Service: gateway-svc&lt;/b&gt;&lt;br&gt;ClusterIP :8080" vertex="1">
                     <mxGeometry height="100" width="240" x="1500" y="745" as="geometry"/>
                 </mxCell>
-                <mxCell id="gateway_dep" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DAE8FC;strokeColor=#6C8EBF;strokeWidth=1.5;align=center;verticalAlign=middle;fontSize=13;fontColor=#17324D;" value="&lt;b&gt;YARP API Gateway&lt;/b&gt;&lt;br&gt;Deployment / Pods :8080&lt;br&gt;JWT validation · API routing&lt;br&gt;readiness / liveness probes" vertex="1">
+                <mxCell id="gateway_dep" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DAE8FC;strokeColor=#6C8EBF;strokeWidth=1.5;align=center;verticalAlign=middle;fontSize=13;fontColor=#17324D;" value="&lt;b&gt;nginx Gateway&lt;/b&gt;&lt;br&gt;Deployment / Pods :8080&lt;br&gt;Dashboard + /api routing · rate limit&lt;br&gt;readiness / liveness probes" vertex="1">
                     <mxGeometry height="120" width="400" x="1880" y="735" as="geometry"/>
                 </mxCell>
                 <mxCell id="e_api_svc" edge="1" parent="1" source="gateway_ing" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#4A6FA5;strokeWidth=2;endArrow=block;endFill=1;fontSize=12;labelBackgroundColor=#FFFFFF;" target="gateway_svc" value="route /api">
@@ -87,7 +87,7 @@
                 <mxCell id="e_svc_yarp" edge="1" parent="1" source="gateway_svc" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#4A6FA5;strokeWidth=2;endArrow=block;endFill=1;fontSize=12;labelBackgroundColor=#FFFFFF;" target="gateway_dep" value="selects ready Pods">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="bus_label" parent="1" style="text;html=1;align=left;verticalAlign=middle;fontSize=12;fontStyle=2;fontColor=#4A6FA5;" value="▼ YARP routes to services · HTTP / gRPC" vertex="1">
+                <mxCell id="bus_label" parent="1" style="text;html=1;align=left;verticalAlign=middle;fontSize=12;fontStyle=2;fontColor=#4A6FA5;" value="▼ nginx routes /api to services · HTTP" vertex="1">
                     <mxGeometry height="24" width="360" x="2320" y="862" as="geometry"/>
                 </mxCell>
                 <mxCell id="product_box" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#6C8EBF;strokeWidth=1.5;verticalAlign=top;align=left;spacingLeft=10;spacingTop=6;fontSize=14;fontStyle=1;" value="Product Service" vertex="1">
