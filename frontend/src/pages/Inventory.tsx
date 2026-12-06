@@ -25,19 +25,24 @@ export function useLocations() {
   return useApi<StorageLocation[]>("/api/inventory/locations");
 }
 
-export function LocationSelect({ name, value, onChange, required, disabled, anyLabel, label = "Location" }: {
+export function LocationSelect({ name, value, onChange, required, disabled, anyLabel, label = "Location", stocked, exclude }: {
   name: string; value?: string; onChange?: (code: string) => void; required?: boolean; disabled?: boolean; anyLabel?: string; label?: string;
+  /** Only these locations (code -> quantity on hand), for operations that need existing stock. */
+  stocked?: Map<string, number>; exclude?: string;
 }) {
   const { data } = useLocations();
   const controlled = onChange ? { value: value ?? "", onChange: (e: React.ChangeEvent<HTMLSelectElement>) => onChange(e.target.value) } : { defaultValue: value ?? "" };
   return (
     <select name={name} required={required} disabled={disabled} aria-label={label} {...controlled}>
       <option value="">{anyLabel ?? "Choose a location…"}</option>
-      {data?.map((l) => (
-        <option key={l.id} value={l.code}>
-          {l.code}
-        </option>
-      ))}
+      {data
+        ?.filter((l) => (!stocked || stocked.has(l.code)) && l.code !== exclude)
+        .map((l) => (
+          <option key={l.id} value={l.code}>
+            {l.code}
+            {stocked && ` (${stocked.get(l.code)} on hand)`}
+          </option>
+        ))}
     </select>
   );
 }
@@ -110,13 +115,14 @@ export function Inventory() {
 
 export type Catalog = ReturnType<typeof useProducts>;
 
-export function ProductSelect({ products, value, required, allowAny }: { products: Product[]; value?: string; required?: boolean; allowAny?: boolean }) {
+export function ProductSelect({ products, value, required, allowAny, onChange }: { products: Product[]; value?: string; required?: boolean; allowAny?: boolean; onChange?: (id: string) => void }) {
+  const controlled = onChange ? { value: value ?? "", onChange: (e: React.ChangeEvent<HTMLSelectElement>) => onChange(e.target.value) } : { defaultValue: value ?? "" };
   return (
-    <select name="productId" defaultValue={value ?? ""} required={required} aria-label="Product">
+    <select name="productId" {...controlled} required={required} aria-label="Product">
       <option value="">{allowAny ? "Any product" : "Choose a product…"}</option>
       {products.map((p) => (
         <option key={p.id} value={p.id}>
-          {p.sku} – {p.name}
+          {p.sku} – {p.name} ({p.id})
         </option>
       ))}
     </select>
@@ -261,6 +267,12 @@ function OperationForm({
   const [idempotencyKey] = useState(newKey);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [productId, setProductId] = useState("");
+  const [from, setFrom] = useState("");
+  // Where this product has stock: stock out, adjust and transfer can only start from these.
+  const stock = useApi<Page<StockItem>>(productId ? `/api/inventory?productId=${productId}&pageSize=100` : null);
+  const stocked = new Map(stock.data?.items.filter((i) => i.quantity > 0 || operation === "adjustment").map((i) => [i.location, i.quantity]));
+  const needsStock = operation !== "stock-in";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -289,24 +301,24 @@ function OperationForm({
       <form onSubmit={submit} className="form">
         <label>
           Product
-          <ProductSelect products={products} required />
+          <ProductSelect products={products} required value={productId} onChange={(id) => { setProductId(id); setFrom(""); }} />
         </label>
 
         {operation === "transfer" ? (
           <div className="two">
             <label>
               From location
-              <LocationSelect name="fromLocation" required label="From location" />
+              <LocationSelect name="fromLocation" required label="From location" stocked={stocked} disabled={!productId} value={from} onChange={setFrom} anyLabel={productId ? undefined : "Choose a product first…"} />
             </label>
             <label>
               To location
-              <LocationSelect name="toLocation" required label="To location" />
+              <LocationSelect name="toLocation" required label="To location" exclude={from} disabled={!productId} anyLabel={productId ? undefined : "Choose a product first…"} />
             </label>
           </div>
         ) : (
           <label>
             Location
-            <LocationSelect name="location" required />
+            <LocationSelect name="location" required stocked={needsStock ? stocked : undefined} disabled={!productId} anyLabel={productId ? undefined : "Choose a product first…"} />
           </label>
         )}
 
