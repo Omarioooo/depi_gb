@@ -155,6 +155,8 @@ export type StockItem = {
   updatedAt: string;
 };
 
+export type StorageLocation = { id: string; code: string; createdAt: string };
+
 export type StockMovement = {
   id: string;
   productId: string;

@@ -4,7 +4,7 @@ import { api, query, useApi, when, type ApiError, type GoodsReceipt, type OrderS
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
 import { FormError, Modal } from "../components/Modal";
-import { newKey, useProducts, type Catalog } from "./Inventory";
+import { LocationSelect, newKey, useProducts, type Catalog } from "./Inventory";
 
 const STATUS: Record<OrderStatus, { label: string; tag: string }> = {
   Draft: { label: "Draft", tag: "off" },
@@ -429,6 +429,7 @@ function ReceiveForm({ order, catalog, onClose, onDone }: { order: OrderDetails;
   const [busy, setBusy] = useState(false);
   // Locked once a receipt exists on the server (its stock update failed): a retry must send the same thing.
   const [locked, setLocked] = useState(false);
+  const [location, setLocation] = useState("");
   const open = order.lines.filter((l) => l.quantityReceived < l.quantityOrdered);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -444,7 +445,7 @@ function ReceiveForm({ order, catalog, onClose, onDone }: { order: OrderDetails;
     try {
       await api.post(
         `/api/purchase-orders/${order.id}/receipts`,
-        { location: form.get("location"), reference: form.get("reference"), lines },
+        { location, reference: form.get("reference"), lines },
         { "Idempotency-Key": idempotencyKey }
       );
       onDone();
@@ -462,7 +463,7 @@ function ReceiveForm({ order, catalog, onClose, onDone }: { order: OrderDetails;
         <div className="two">
           <label>
             Location
-            <input name="location" required maxLength={100} placeholder="e.g. A-01" readOnly={locked} />
+            <LocationSelect name="location" required value={location} onChange={setLocation} disabled={locked} />
           </label>
           <label>
             Delivery note <small className="muted">(optional)</small>
