@@ -1,0 +1,19 @@
+# Settings shared by the services that are not secret. Secrets live in secret.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: depi-config
+  namespace: depi-gb-services
+data:
+  KEYCLOAK_BASE_URL: http://keycloak:8080
+  KEYCLOAK_REALM: auth-realm
+  # Must match Keycloak's KC_HOSTNAME, or every token is rejected.
+  KEYCLOAK_ISSUER: http://keycloak:8080/realms/auth-realm
+  KEYCLOAK_AUDIENCE: account
+  KEYCLOAK_CLIENT_ID: auth-client
+  KEYCLOAK_ADMIN_CLIENT_ID: auth-service
+  RABBITMQ_HOST: rabbitmq
+  PRODUCT_SERVICE_URL: http://product-service:8080
+  INVENTORY_SERVICE_URL: http://inventory-service:8080
+  NOTIFICATION_MAX_DELIVERIES: "5"
+  NOTIFICATION_RETRY_DELAY_SECONDS: "2"
