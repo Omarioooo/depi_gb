@@ -111,6 +111,8 @@ namespace Inventory.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Location");
+
                     b.HasIndex("ProductId", "Location")
                         .IsUnique();
 
@@ -172,6 +174,35 @@ namespace Inventory.Migrations
                     b.HasIndex("ProductId", "OccurredAt");
 
                     b.ToTable("stock_movements", (string)null);
+                });
+
+            modelBuilder.Entity("Inventory.StorageLocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("locations", (string)null);
+                });
+
+            modelBuilder.Entity("Inventory.StockItem", b =>
+                {
+                    b.HasOne("Inventory.StorageLocation", null)
+                        .WithMany()
+                        .HasForeignKey("Location")
+                        .HasPrincipalKey("Code")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

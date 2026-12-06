@@ -14,6 +14,19 @@ public static class InventoryEndpoints
     {
         var group = routes.MapGroup("/api/inventory").WithTags("Inventory").RequireAuthorization(Policies.OperateInventory);
 
+        group.MapGet("/locations", async (LocationService service, CancellationToken ct) =>
+            Results.Ok(await service.ListAsync(ct))).WithName("ListLocations").Produces<List<StorageLocation>>();
+
+        group.MapPost("/locations", async (CreateLocationRequest request, LocationService service, CancellationToken ct) =>
+        {
+            var code = request.Code?.Trim() ?? "";
+            if (code.Length is 0 or > 100)
+                return Results.BadRequest(new ApiError("invalid_location", "A location code must be 1 to 100 characters."));
+
+            var (location, error) = await service.CreateAsync(code, ct);
+            return error is null ? Results.Created($"/api/inventory/locations/{location!.Id}", location) : Results.Conflict(error);
+        }).RequireAuthorization(Policies.ManageRecords).WithName("CreateLocation").Produces<StorageLocation>(StatusCodes.Status201Created);
+
         group.MapPost("/stock-in", async (
             StockOperationRequest request,
             StockService service,

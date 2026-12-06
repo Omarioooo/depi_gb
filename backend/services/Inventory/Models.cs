@@ -11,6 +11,17 @@ public enum MovementType
     TransferIn
 }
 
+/// <summary>A storage location (shelf, bin, zone). Stock can only be placed in a location that exists here.</summary>
+public sealed class StorageLocation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    [Required, MaxLength(100)]
+    public string Code { get; set; } = string.Empty;
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
 public sealed class StockItem
 {
     public Guid Id { get; set; } = Guid.NewGuid();
