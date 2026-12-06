@@ -1,4 +1,9 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: depi-gb
+  name: depi-gb-services
+--- 
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: depi-gb-infra

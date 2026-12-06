@@ -6,7 +6,7 @@ one database per service, a single API gateway, RabbitMQ events, a React dashboa
 and the required DevOps pipeline.
 
 Stack: **.NET 10 / ASP.NET Core**, **React + TypeScript + Vite**, **PostgreSQL**,
-**RabbitMQ**, **Keycloak**, **YARP**, **Nginx Ingress**, **Docker**,
+**RabbitMQ**, **Keycloak**, **nginx** (gateway), **Nginx Ingress**, **Docker**,
 **Kubernetes**, **Jenkins**, **Terraform**, **Ansible**, **Prometheus + Grafana**.
 
 > `bin/`, `obj/`, `node_modules/`, and `dist/` are build output and are not shown.
@@ -36,9 +36,9 @@ Stack: **.NET 10 / ASP.NET Core**, **React + TypeScript + Vite**, **PostgreSQL**
 | Low-stock alert service | `backend/services/Notification/` |
 | Web dashboard | `frontend/` |
 | CI/CD pipeline | `Jenkinsfile` |
-| Kubernetes deployment | `deploy/k8s/` |
-| Prometheus monitoring | `infra/monitoring/`, `deploy/k8s/monitoring.yaml` |
-| Nginx for dashboard access | `deploy/k8s/ingress.yaml` (Nginx Ingress) |
+| Kubernetes deployment | `deploy/k8s/`, synced by Argo CD from `deploy/argocd/application.yaml` |
+| Prometheus monitoring | `infra/monitoring/`, `deploy/k8s/monitoring.yaml` (planned) |
+| Nginx for dashboard access | `gateway/` (nginx serves the dashboard and routes `/api`), `deploy/k8s/gateway/ingress.yaml` |
 | Terraform for AWS EC2, S3, VPC | `infra/terraform/` |
 | Ansible configuration | `infra/ansible/` |
 | Git repository | Repository root |
@@ -58,10 +58,12 @@ depi_gb/
 ├── docker-compose.yml           # Local stack: services, Postgres, RabbitMQ, Keycloak
 ├── Jenkinsfile                  # Build, test, image, push, deploy pipeline
 ├── documentation/               # Project brief, requirements, architecture, this file
-├── backend/                     # .NET gateway, services, shared contracts, tests
+├── backend/                     # .NET services, shared contracts, tests
 ├── frontend/                    # React dashboard
+├── gateway/                     # nginx: serves the dashboard and routes /api to the services
 ├── deploy/
-│   └── k8s/                     # Kubernetes manifests
+│   ├── k8s/                     # Kubernetes manifests
+│   └── argocd/                  # Argo CD Application that syncs deploy/k8s
 ├── infra/
 │   ├── terraform/               # AWS VPC, EC2, S3
 │   ├── ansible/                 # Server and cluster configuration
@@ -78,8 +80,7 @@ depi_gb/
 ```text
 backend/
 ├── DepiGb.sln
-├── gateway/
-│   └── DepiGb.Gateway/
+├── gateway/                     # Old YARP gateway, replaced by /gateway (nginx); not used, to be removed
 ├── services/
 │   ├── Product/
 │   ├── Inventory/
@@ -132,15 +133,17 @@ backend/services/<Service>/
 ### 4.3 Gateway
 
 ```text
-backend/gateway/DepiGb.Gateway/
-├── DepiGb.Gateway.csproj        # YARP + JWT bearer + rate limiting
-├── Program.cs                   # Routing, auth, correlation ID, rate limits, health
-├── appsettings.json             # Route table and downstream service URLs
-└── Dockerfile
+gateway/
+├── nginx.conf                   # Route table (map $uri), rate limit, JSON errors, SPA fallback
+└── Dockerfile                   # Builds frontend/ and serves it with unprivileged nginx on 8080
 ```
 
-The gateway routes by path (`/api/products`, `/api/inventory`, …), validates the
-Keycloak JWT, and forwards the correlation ID. It contains no business logic.
+The gateway is nginx. It serves the dashboard and routes `/api/...` by path
+(`/api/products`, `/api/inventory`, …) to the owning service, starts or forwards the
+correlation ID, and rate-limits per client IP. It does not check tokens: every
+service validates the Keycloak JWT and roles itself. Its DNS resolver, service-name
+suffix and trusted proxy range come from env, so the same image runs in Docker
+Compose and Kubernetes.
 
 ### 4.4 Shared project
 
@@ -178,9 +181,7 @@ frontend/
 ├── vite.config.ts               # Dev proxy to the gateway
 ├── tsconfig.json
 ├── index.html
-├── Dockerfile                   # Builds static assets
-├── nginx.conf                   # Serves the SPA; local Compose proxies /api to the gateway
-└── src/
+└── src/                         # Built and served by gateway/Dockerfile
     ├── main.tsx                 # React bootstrap
     ├── App.tsx                  # Providers and router
     ├── api.ts                   # Fetch wrapper and all API calls
@@ -203,27 +204,37 @@ frontend/
 ## 6. Kubernetes
 
 ```text
-deploy/k8s/
-├── namespace.yaml               # depi-gb namespace
-├── config.yaml                  # ConfigMap: service URLs, log level, thresholds
-├── secrets.example.yaml         # Secret template: DB, JWT, RabbitMQ, Keycloak
-├── postgres.yaml                # PostgreSQL StatefulSet, Service, init SQL
-├── rabbitmq.yaml                # RabbitMQ StatefulSet and Service
-├── keycloak.yaml                # Keycloak Deployment, Service, realm import
-├── services.yaml                # Six service Deployments and Services (multi-doc)
-├── gateway.yaml                 # Gateway Deployment and Service
-├── frontend.yaml                # Dashboard Deployment and Service
-├── ingress.yaml                 # Nginx Ingress: / -> frontend, /api -> gateway
-├── hpa.yaml                     # HPA for gateway, frontend, and services
-└── monitoring.yaml              # Prometheus, Grafana, node-exporter
+deploy/
+├── argocd/
+│   └── application.yaml         # Argo CD syncs deploy/k8s (recursive) from git
+└── k8s/
+    ├── namespace.yaml           # depi-gb-services and depi-gb-infra
+    ├── configmap.yaml           # depi-config: service settings, gateway DNS and trusted proxy
+    ├── secret.yaml.example      # depi-secrets template (keys match .env)
+    ├── infra/                   # namespace depi-gb-infra
+    │   ├── configmap.yaml       # infra-config
+    │   ├── secret.yaml.example  # infra-secrets template
+    │   ├── postgres/            # StatefulSet + PVC, Service, init script (all databases + Keycloak login)
+    │   ├── rabbitmq/            # StatefulSet + PVC, Service (5672, 15672)
+    │   └── keycloak/            # Deployment, Service
+    ├── services/                # namespace depi-gb-services
+    │   └── <service>/           # deployment.yaml + service.yaml for each of the 7 services
+    └── gateway/                 # nginx Deployment, Service, Ingress (/ -> gateway)
 ```
+
+Planned, not built yet: `hpa.yaml` (autoscaling) and `monitoring.yaml`
+(Prometheus, Grafana, node-exporter).
 
 Notes:
 
 - Every Deployment defines resource requests/limits and readiness/liveness probes.
+- Secret templates are named `*.yaml.example` so `kubectl apply -R` and Argo CD never
+  create placeholder Secrets. Create the real ones from `.env` with
+  `kubectl create secret generic ... --from-env-file=.env`.
+- Services reach infra across namespaces as `<name>.depi-gb-infra`.
 - Services run migrations at startup. For production, replace this with one
   Kubernetes Job per service.
-- `ingress-nginx` is installed by Ansible; `ingress.yaml` only defines routes.
+- `ingress-nginx` must be installed in the cluster; `ingress.yaml` only defines the route.
 - `monitoring.yaml` mounts ConfigMaps generated from `infra/monitoring/` and runs
   node-exporter for host/container metrics.
 - `NetworkPolicy` is optional at this stage; if added, allow only gateway → services,
