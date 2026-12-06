@@ -22,7 +22,7 @@ spec:
         # Spring Boot (Java): Flyway creates the tables, but procurement_db itself must already exist.
         env:
         - name: SPRING_DATASOURCE_URL
-          value: jdbc:postgresql://postgres:5432/procurement_db
+          value: jdbc:postgresql://postgres.depi-gb-infra:5432/procurement_db
         - name: SPRING_DATASOURCE_USERNAME
           value: postgres
         - name: SPRING_DATASOURCE_PASSWORD

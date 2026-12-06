@@ -24,7 +24,7 @@ spec:
         - name: POSTGRES_PASSWORD
           valueFrom: { secretKeyRef: { name: depi-secrets, key: POSTGRES_PASSWORD } }
         - name: ConnectionStrings__Suppliers
-          value: "Host=postgres;Database=supplier_db;Username=postgres;Password=$(POSTGRES_PASSWORD)"
+          value: "Host=postgres.depi-gb-infra;Database=supplier_db;Username=postgres;Password=$(POSTGRES_PASSWORD)"
         - name: Keycloak__BaseUrl
           valueFrom: { configMapKeyRef: { name: depi-config, key: KEYCLOAK_BASE_URL } }
         - name: Keycloak__Realm
