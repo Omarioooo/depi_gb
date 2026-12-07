@@ -3,12 +3,10 @@ fullnameOverride: rabbitmq
 replicaCount: 1
 
 auth:
+  enabled: true
   username: admin
-  existingPasswordSecret: rabbitmq-secret
-  existingSecretPasswordKey: rabbitmq-password
-
-clustering:
-  enabled: false
+  existingSecret: rabbitmq-secret
+  existingPasswordKey: rabbitmq-password
 
 persistence:
   enabled: true
@@ -17,9 +15,8 @@ persistence:
 
 service:
   type: ClusterIP
-  ports:
-    amqp: 5672
-    manager: 15672
+  amqpPort: 5672
+  managementPort: 15672
 
 resources:
   requests:
@@ -31,3 +28,6 @@ resources:
 
 metrics:
   enabled: false
+
+managementPlugin:
+  enabled: true
