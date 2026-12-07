@@ -10,7 +10,7 @@ rationale, then implement it.
 | D2 | API surface and versioning | Base path `/api/v1/procurement`; breaking HTTP contracts use a new URL version; version event schemas independently. | Sprint 03 | accepted 2026-11-21 |
 | D3 | Error contract | RFC 7807 `ProblemDetail` for every error; no stack traces or internal identifiers. | Sprint 02 | accepted 2026-11-21 |
 | D4 | Authorization model | Trusted gateway headers only; `MANAGER`, `STAFF`, `SYSTEM_ADMIN`; System Administrators get no procurement business access by default. | Sprint 02 | accepted 2026-11-21 |
-| D5 | Pagination shape | `page`, `size`, stable sort `createdAt DESC, id ASC`; response includes `content`, `page`, `size`, `totalElements`, `totalPages`. | Sprint 03 | open |
+| D5 | Pagination shape | `page`, `size`, stable sort `createdAt DESC, id ASC`; response includes `content`, `page`, `size`, `totalElements`, `totalPages`. | Sprint 03 | accepted 2026-11-27 |
 | D6 | Event publication strategy | Post-commit publish with a persisted `event_publications` row and bounded retry, hidden behind a port so an outbox can replace it later. | Sprint 08 | accepted 2026-11-21 |
 | D7 | Order and receipt shape | Order creation accepts one supplier and one or more lines; each receipt request covers exactly one order line. | Sprint 03 | accepted 2026-11-21 |
 | D8 | Receiving destination location | Each receipt carries an optional `locationId`; when absent, Inventory applies its configured default location. | Sprint 06 | open |
@@ -72,8 +72,14 @@ Proposed matrix (confirm before sprint 02):
 
 ## D5 — Pagination shape
 
-**Recommendation:** a shared `PageResponse<T>` record with `content`, `page`,
-`size`, `totalElements`, `totalPages`. Reject `size > 100` with `400`.
+**Accepted 2026-11-27.** Use a shared `PageResponse<T>` record with `content`,
+`page`, `size`, `totalElements`, `totalPages`. Default `size` is `20`; reject
+`size > 100` and a negative `page` with `400`. Ordering is `createdAt DESC,
+id ASC`.
+
+**Rationale:** one pagination envelope keeps list endpoints and clients
+consistent, and the stable secondary sort prevents duplicates or gaps when rows
+share a timestamp.
 
 ## D6 — Event publication strategy
 
