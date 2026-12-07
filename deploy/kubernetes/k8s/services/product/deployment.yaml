@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
       - name: product-service
-        image: mmshalll/depi-gb:product-service-v1
+        image: mmshalll/depi-gb:product-service-c1332a6
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080

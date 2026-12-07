@@ -1,0 +1,181 @@
+// CI for depi-gb. Run by the Jenkins job "depi-gb-ci" (deploy/kubernetes/helm/jenkins/values-k8s.yaml).
+//
+// For every service whose code changed since the version now deployed:
+//   1. run its tests,  2. build the image and push it to Docker Hub as <service>-<commit hash>,
+//   3. change that tag in its Deployment under deploy/kubernetes/k8s and push the commit.
+// Argo CD sees the commit and rolls the new image out. This pipeline never talks to the cluster.
+//
+// Needed in Jenkins before the first run (nothing here is stored in git):
+//   - Secret "dockerhub-credentials" in the namespace Jenkins runs in (infra), used by Kaniko:
+//       kubectl -n infra create secret docker-registry dockerhub-credentials \
+//         --docker-username=<user> --docker-password=<Docker Hub access token>
+//   - Jenkins credential "github-token" (username + personal access token with write access to the repo).
+
+def IMAGE_REPO = 'mmshalll/depi-gb'
+def GIT_REPO = 'github.com/Omarioooo/depi_gb.git'
+def BRANCH = 'infra'
+
+// name = image name and Deployment name. paths = a change under any of them rebuilds the service.
+// context and dockerfile (relative to the context) match docker-compose.yml. test = null when there is no test project.
+def DOTNET = 'backend/shared'
+def SERVICES = [
+  [name: 'auth-service',         manifest: 'services/auth',         paths: ['backend/services/KeycloakAuthService'],
+   context: 'backend/services/KeycloakAuthService', dockerfile: 'Dockerfile',
+   test: [container: 'dotnet', cmd: 'dotnet test backend/services/KeycloakAuthService/KeycloakAuthService.Tests']],
+  [name: 'product-service',      manifest: 'services/product',      paths: ['backend/services/Product', DOTNET],
+   context: 'backend', dockerfile: 'services/Product/Dockerfile', test: null],
+  [name: 'inventory-service',    manifest: 'services/inventory',    paths: ['backend/services/Inventory', DOTNET],
+   context: 'backend', dockerfile: 'services/Inventory/Dockerfile',
+   test: [container: 'dotnet', cmd: 'dotnet test backend/services/Inventory/Inventory.Tests']],
+  [name: 'supplier-service',     manifest: 'services/supplier',     paths: ['backend/services/Supplier', DOTNET],
+   context: 'backend', dockerfile: 'services/Supplier/Dockerfile',
+   test: [container: 'dotnet', cmd: 'dotnet test backend/services/Supplier/Supplier.Tests']],
+  [name: 'notification-service', manifest: 'services/notification', paths: ['backend/services/Notification', DOTNET],
+   context: 'backend', dockerfile: 'services/Notification/Dockerfile',
+   test: [container: 'dotnet', cmd: 'dotnet test backend/services/Notification/Notification.Tests']],
+  [name: 'reporting-service',    manifest: 'services/reporting',    paths: ['backend/services/Reporting', DOTNET],
+   context: 'backend', dockerfile: 'services/Reporting/Dockerfile',
+   test: [container: 'dotnet', cmd: 'dotnet test backend/services/Reporting/Reporting.Tests']],
+  [name: 'procurement-service',  manifest: 'services/procurement',  paths: ['backend/services/Procurement'],
+   context: 'backend/services/Procurement', dockerfile: 'Dockerfile',
+   test: [container: 'jdk', cmd: 'cd backend/services/Procurement && sh gradlew test --no-daemon']],
+  // The gateway image also builds the dashboard (npm run build type-checks it), so a broken frontend fails the image build.
+  [name: 'gateway',              manifest: 'gateway',               paths: ['gateway', 'frontend'],
+   context: '.', dockerfile: 'gateway/Dockerfile', test: null],
+]
+
+def toBuild = []   // services that changed
+def sha = ''       // short commit hash used as the image tag
+def skip = false   // true for the commit this pipeline made itself
+
+pipeline {
+  agent {
+    kubernetes {
+      // Builds run in pods created on demand; the Jenkins controller itself has no executors.
+      yaml '''
+        apiVersion: v1
+        kind: Pod
+        spec:
+          containers:
+          - name: dotnet
+            image: mcr.microsoft.com/dotnet/sdk:10.0
+            command: [cat]
+            tty: true
+          - name: jdk
+            image: eclipse-temurin:21-jdk-jammy
+            command: [cat]
+            tty: true
+          - name: kaniko
+            image: gcr.io/kaniko-project/executor:debug
+            command: [sleep]
+            args: [infinity]
+            volumeMounts:
+            - name: docker-config
+              mountPath: /kaniko/.docker
+          volumes:
+          - name: docker-config
+            secret:
+              secretName: dockerhub-credentials
+              items:
+              - key: .dockerconfigjson
+                path: config.json
+      '''
+    }
+  }
+
+  options {
+    disableConcurrentBuilds()   // two runs would both try to push to the same branch
+    timeout(time: 60, unit: 'MINUTES')
+  }
+
+  stages {
+    stage('Plan') {
+      steps {
+        checkout scm
+        script {
+          sha = sh(returnStdout: true, script: 'git rev-parse --short HEAD').trim()
+
+          // The commit made by the last run only changes image tags; do not build it again.
+          if (sh(returnStdout: true, script: 'git log -1 --format=%s').contains('[skip ci]')) {
+            skip = true
+            currentBuild.result = 'NOT_BUILT'
+            echo 'Last commit was made by this pipeline, nothing to do.'
+            return
+          }
+
+          for (svc in SERVICES) {
+            // The tag in the Deployment ends with the commit it was built from, so it marks what is deployed.
+            def file = "deploy/kubernetes/k8s/${svc.manifest}/deployment.yaml"
+            def deployed = sh(returnStdout: true,
+              script: "grep -oE 'image: ${IMAGE_REPO}:${svc.name}-[0-9a-f]+' ${file} | sed 's/.*-//'").trim()
+            def known = deployed && sh(returnStatus: true, script: "git cat-file -e ${deployed}^{commit}") == 0
+            // An unknown or missing tag means we cannot tell what changed, so build it.
+            def changed = !known || sh(returnStatus: true,
+              script: "git diff --quiet ${deployed} HEAD -- ${svc.paths.join(' ')}") != 0
+            if (changed) toBuild << svc
+          }
+          echo "Changed services: ${toBuild.collect { it.name }}"
+        }
+      }
+    }
+
+    stage('Test') {
+      when { expression { !skip && toBuild } }
+      steps {
+        script {
+          for (svc in toBuild) {
+            if (svc.test) {
+              stage("Test ${svc.name}") {
+                container(svc.test.container) { sh svc.test.cmd }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    stage('Build and push') {
+      when { expression { !skip && toBuild } }
+      steps {
+        script {
+          for (svc in toBuild) {
+            stage("Image ${svc.name}") {
+              container('kaniko') {
+                sh """/kaniko/executor \
+                  --context=dir://${env.WORKSPACE}/${svc.context} \
+                  --dockerfile=${svc.dockerfile} \
+                  --destination=${IMAGE_REPO}:${svc.name}-${sha}"""
+              }
+            }
+          }
+        }
+      }
+    }
+
+    stage('Update image tags') {
+      when { expression { !skip && toBuild } }
+      steps {
+        script {
+          for (svc in toBuild) {
+            def file = "deploy/kubernetes/k8s/${svc.manifest}/deployment.yaml"
+            sh "sed -i -E 's#(image: ${IMAGE_REPO}:${svc.name})-[0-9a-f]+#\\1-${sha}#' ${file}"
+          }
+          withCredentials([usernamePassword(credentialsId: 'github-token', usernameVariable: 'GIT_USER', passwordVariable: 'GIT_TOKEN')]) {
+            // \$GIT_USER and \$GIT_TOKEN are left for the shell, so Groovy never holds the secret.
+            // Someone may have pushed while this ran: rebase on top of it, then push.
+            sh """
+              git config user.name "jenkins"
+              git config user.email "jenkins@depi-gb.local"
+              git add deploy/kubernetes/k8s
+              if git diff --cached --quiet; then echo 'Tags already up to date.'; exit 0; fi
+              git commit -m 'Deploy ${toBuild.collect { it.name }.join(', ')} at ${sha} [skip ci]'
+              git fetch https://\$GIT_USER:\$GIT_TOKEN@${GIT_REPO} ${BRANCH}
+              git rebase FETCH_HEAD
+              git push https://\$GIT_USER:\$GIT_TOKEN@${GIT_REPO} HEAD:${BRANCH}
+            """
+          }
+        }
+      }
+    }
+  }
+}

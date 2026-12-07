@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
       - name: supplier-service
-        image: mmshalll/depi-gb:supplier-service-v1
+        image: mmshalll/depi-gb:supplier-service-c1332a6
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
