@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.hibernate.annotations.BatchSize;
 
 @Entity
 @Table(name = "purchase_orders")
@@ -54,6 +55,7 @@ public class PurchaseOrderJpaEntity {
     @Column(nullable = false)
     private long version;
 
+    @BatchSize(size = 100)
     @OneToMany(mappedBy = "purchaseOrder", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     private List<PurchaseOrderLineJpaEntity> lines = new ArrayList<>();
 

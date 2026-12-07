@@ -127,6 +127,94 @@ later sprints add the business endpoints that use it.
 > Header trust is a deployment property. The service must only be reachable
 > through the gateway or from the internal network.
 
+## Purchase orders (PROC-004)
+
+All business endpoints require the gateway headers described above. The base
+path is `/api/v1/procurement/purchase-orders`.
+
+### Create a Draft
+
+`POST /api/v1/procurement/purchase-orders` (`MANAGER` only)
+
+```json
+{
+  "supplierId": "11111111-1111-1111-1111-111111111111",
+  "lines": [
+    { "productId": "22222222-2222-2222-2222-222222222222", "quantity": 10.000 },
+    { "productId": "33333333-3333-3333-3333-333333333333", "quantity": 5.500 }
+  ]
+}
+```
+
+Returns `201 Created` with a `Location` header and the order body:
+
+```json
+{
+  "id": "085aece0-4005-465c-ab72-04dff2b46a6b",
+  "supplierId": "11111111-1111-1111-1111-111111111111",
+  "status": "DRAFT",
+  "createdBy": "00000000-0000-0000-0000-000000000010",
+  "createdAt": "2026-11-27T14:19:52.809231Z",
+  "updatedAt": "2026-11-27T14:19:52.809231Z",
+  "version": 0,
+  "lines": [
+    {
+      "id": "e59e5ee3-ef20-4636-921e-6df65883e3c2",
+      "productId": "22222222-2222-2222-2222-222222222222",
+      "orderedQuantity": 10.000,
+      "receivedQuantity": 0.000
+    }
+  ]
+}
+```
+
+### Retrieve and list
+
+```bash
+GET /api/v1/procurement/purchase-orders/{orderId}
+GET /api/v1/procurement/purchase-orders?page=0&size=20
+```
+
+List responses use the shared envelope, ordered by `createdAt DESC, id ASC`.
+`size` defaults to 20 and may not exceed 100.
+
+```json
+{
+  "content": [],
+  "page": 0,
+  "size": 20,
+  "totalElements": 0,
+  "totalPages": 0
+}
+```
+
+### Edit a Draft
+
+`PUT /api/v1/procurement/purchase-orders/{orderId}` replaces the supplier and
+the full line set. The caller must be the creator or a `MANAGER`, and the order
+must still be `DRAFT`. Lines for products that remain keep their IDs and
+received quantities.
+
+```json
+{
+  "supplierId": "44444444-4444-4444-4444-444444444444",
+  "lines": [
+    { "productId": "22222222-2222-2222-2222-222222222222", "quantity": 12.000 }
+  ]
+}
+```
+
+### Error codes
+
+| Situation | Status | `code` |
+|---|---|---|
+| Invalid body, quantity, or empty line set | `400` | `VALIDATION_FAILED` |
+| Duplicate product in one order | `400` | `DUPLICATE_PRODUCT_LINE` |
+| Order not found | `404` | `ORDER_NOT_FOUND` |
+| Caller is not the creator and not a Manager | `403` | `ACCESS_DENIED` |
+| Order is not a Draft | `409` | `ORDER_NOT_EDITABLE` |
+| Optimistic lock conflict | `409` | `CONCURRENT_UPDATE` |
+
 ## Docker
 
 ```bash
