@@ -5,6 +5,10 @@ on:
     branches: [services, main]
   push:
     branches: [services, main]
+    paths:
+      - 'backend/services/Procurement/**'
+      - 'k8s/services/procurement/**'
+      - '.github/workflows/procurement-ci.yml'
   workflow_dispatch:
 
 permissions:
