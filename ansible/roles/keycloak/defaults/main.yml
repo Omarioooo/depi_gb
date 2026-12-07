@@ -19,9 +19,11 @@ app_client_id: "inventory-client"  # noqa: var-naming[no-role-prefix]
 # Audience expected by the Auth Service when it validates user tokens.
 app_audience: "inventory-app"  # noqa: var-naming[no-role-prefix]
 
-# Custom realm roles
+# Custom realm roles. Must match KeycloakAuthService.Domain/Common/DefaultRoles.cs.
+# The application only reads these roles; it never creates them.
 keycloak_realm_roles:
   - staff
+  - manager
   - system_administrator
 
 # realm-management client roles required.
