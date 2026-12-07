@@ -1,0 +1,23 @@
+# GENERATED FILE - DO NOT EDIT.
+# Source of truth: ansible/inventory/{{ kubernetes_environment }}/group_vars/all.yml
+# Regenerate from ansible/:
+#   ansible-playbook -i inventory/{{ kubernetes_environment }} playbooks/render-kubernetes-config.yml
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gateway
+  namespace: services
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: {{ kubernetes_app_hostname | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port:
+                  number: 8080
