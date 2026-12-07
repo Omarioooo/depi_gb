@@ -15,8 +15,8 @@ spec:
     spec:
       containers:
       - name: procurement-service
-        image: depi/procurement-service:local
-        imagePullPolicy: Never
+        image: mmshalll/depi-gb:procurement-service-v1
+        imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
         # Spring Boot (Java): Flyway creates the tables, but procurement_db itself must already exist.
