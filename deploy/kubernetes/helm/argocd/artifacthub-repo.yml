@@ -1,0 +1,15 @@
+# References:
+# - https://artifacthub.io/docs/topics/repositories/container-images/#repository-metadata
+# - https://github.com/artifacthub/hub/blob/master/docs/metadata/artifacthub-repo.yml
+repositoryID: "2171e566-c669-48c4-b6d9-815c3dd6711a"
+owners:
+  - name: depi_gb
+    email: omarrmohammed86@gmail.com
+# (optional) This may be useful to yank versions of packages.
+# It prevents packages from being indexed by Artifact Hub.
+# ignore:
+#   - name: package1
+#   - name: package2 # Exact match
+#     # (optional) Regular expression to select ignored versions.
+#     # When omitted, all versions are ignored.
+#     version: beta

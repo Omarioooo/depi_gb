@@ -1,0 +1,28 @@
+architecture: standalone
+fullnameOverride: postgresql
+
+auth:
+  enablePostgresUser: true
+  username: ""
+  database: ""
+  existingSecret: postgresql-secret
+  secretKeys:
+    adminPasswordKey: postgres-password
+    userPasswordKey: password
+
+primary:
+  persistence:
+    enabled: true
+    storageClass: standard
+    size: 2Gi
+
+  service:
+    type: ClusterIP
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

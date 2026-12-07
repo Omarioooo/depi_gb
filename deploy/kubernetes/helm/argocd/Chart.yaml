@@ -1,0 +1,16 @@
+apiVersion: v2
+appVersion: 8.3.1
+dependencies:
+- alias: argocd
+  condition: argocd.enabled
+  name: argo-cd
+  repository: https://argoproj.github.io/argo-helm
+  tags:
+  - gitops
+  - continuous-delivery
+  version: 8.3.1
+description: Deploy ArgoCD for continuous delivery and GitOps workflows.
+icon: https://artifacthub.io/image/e16221f4-a3b1-49f6-9b65-cb4dbf30ed83
+name: argocd
+type: application
+version: 0.3.0
