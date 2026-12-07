@@ -51,6 +51,26 @@
           - kubernetes_rabbitmq_url == kubernetes_scheme + '://' + kubernetes_rabbitmq_hostname
         fail_msg: Public URLs and issuers must derive from kubernetes_scheme and their hostnames.
 
+    - name: Reject development values while targeting staging or production
+      when: kubernetes_environment in ['staging', 'production']
+      ansible.builtin.assert:
+        that:
+          - kubernetes_domain != 'local'
+          - kubernetes_app_hostname != 'app.local'
+          - kubernetes_keycloak_hostname != 'keycloak.local'
+          - kubernetes_jenkins_hostname != 'jenkins.local'
+          - kubernetes_rabbitmq_hostname != 'rabbitmq.local'
+          - kubernetes_argocd_hostname != 'argocd.local'
+          - kubernetes_app_url != 'http://app.local'
+          - kubernetes_keycloak_url != 'http://keycloak.local'
+          - kubernetes_keycloak_issuer != 'http://keycloak.local/realms/inventory-realm'
+          - kubernetes_jenkins_url != 'http://jenkins.local'
+          - kubernetes_rabbitmq_url != 'http://rabbitmq.local'
+          - kubernetes_argocd_url != 'http://argocd.local'
+        fail_msg: >-
+          Staging and production rendering must not contain development-local
+          scheme, domain, hostname, URL, or issuer values.
+
     - name: Require matching output target for rendering environment
       ansible.builtin.assert:
         that:
