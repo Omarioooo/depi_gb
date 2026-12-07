@@ -1,3 +1,8 @@
+# GENERATED FILE - DO NOT EDIT.
+# Source of truth: ansible/inventory/development/group_vars/all.yml
+# Regenerate from ansible/:
+#   ansible-playbook -i inventory/development playbooks/render-kubernetes-config.yml
+---
 httpRoute:
   enabled: false
 
@@ -6,6 +11,9 @@ argocd:
     domain: argocd.local
 
   configs:
+    cm:
+      url: http://argocd.local
+
     params:
       # Traefik terminates TLS and forwards plain HTTP to argocd-server.
       server.insecure: "true"

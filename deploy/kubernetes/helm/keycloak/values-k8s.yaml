@@ -1,10 +1,14 @@
+# GENERATED FILE - DO NOT EDIT.
+# Source of truth: ansible/inventory/development/group_vars/all.yml
+# Regenerate from ansible/:
+#   ansible-playbook -i inventory/development playbooks/render-kubernetes-config.yml
+---
 fullnameOverride: keycloak
 
 production: true
 
 auth:
   adminUser: admin
-  # The Secret lives in the infra namespace next to this workload.
   existingSecret: keycloak-secret
   passwordSecretKey: admin-password
 
@@ -30,7 +34,7 @@ externalDatabase:
 
 extraEnvVars:
   - name: KC_HOSTNAME
-    value: https://auth.example.com
+    value: http://keycloak.local
   - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
     value: "true"
 

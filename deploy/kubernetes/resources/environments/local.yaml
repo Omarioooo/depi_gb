@@ -1,0 +1,13 @@
+environment:
+  name: local
+
+network:
+  scheme: http
+  domain: local
+
+hosts:
+  app: app.local
+  keycloak: keycloak.local
+  jenkins: jenkins.local
+  rabbitmq: rabbitmq.local
+  argocd: argocd.local
