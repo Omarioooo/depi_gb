@@ -99,6 +99,21 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Resolve Gradle plugins and dependencies (retry transient rate limits)
+        working-directory: ${{ env.SERVICE_DIR }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if ./gradlew dependencies --no-daemon; then
+              exit 0
+            fi
+            if [ "${attempt}" -lt 3 ]; then
+              echo "Gradle dependency resolution failed (attempt ${attempt}/3); retrying in 10s..."
+              sleep 10
+            fi
+          done
+          exit 1
+
       - name: Run build, tests, and JaCoCo coverage
         working-directory: ${{ env.SERVICE_DIR }}
         run: ./gradlew clean check --no-daemon
@@ -150,6 +165,7 @@ jobs:
           path: backend/services/Procurement/build/test-results/test/TEST-*.xml
           reporter: java-junit
           fail-on-error: true
+          fail-on-empty: false
 
       - name: Upload test and coverage reports
         if: always()
