@@ -1,0 +1,38 @@
+# GENERATED FILE - DO NOT EDIT.
+# Source of truth: ansible/inventory/{{ kubernetes_environment }}/group_vars/all.yml
+# Regenerate from ansible/:
+#   ansible-playbook -i inventory/{{ kubernetes_environment }} playbooks/render-kubernetes-config.yml
+---
+httpRoute:
+  enabled: false
+
+argocd:
+  global:
+    domain: {{ kubernetes_argocd_hostname | quote }}
+
+  configs:
+    cm:
+      url: {{ kubernetes_argocd_url | quote }}
+
+    params:
+      # Traefik terminates TLS and forwards plain HTTP to argocd-server.
+      server.insecure: "true"
+
+  controller:
+    replicas: 1
+
+  server:
+    replicas: 1
+    service:
+      type: ClusterIP
+    ingress:
+      enabled: false
+
+  repoServer:
+    replicas: 1
+
+  applicationSet:
+    replicas: 1
+
+  notifications:
+    enabled: false
