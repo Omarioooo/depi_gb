@@ -1,0 +1,20 @@
+kube-prometheus-stack:
+  grafana:
+    ingress:
+      enabled: false
+    sidecar:
+      dashboards:
+        enabled: true
+        label: grafana_dashboard
+        labelValue: "1"
+        searchNamespace: monitoring
+
+  prometheus:
+    ingress:
+      enabled: false
+    prometheusSpec:
+      retention: 7d
+
+  alertmanager:
+    ingress:
+      enabled: false
