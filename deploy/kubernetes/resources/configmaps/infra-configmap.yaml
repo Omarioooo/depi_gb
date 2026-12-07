@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infra-configmap
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  namespace: infra
+data:
+  POSTGRES_HOST: postgresql.infra.svc.cluster.local
+  POSTGRES_PORT: "5432"
+  POSTGRES_ADMIN_USER: postgres
+
+  # Logical databases and login roles owned by the postgres-provision Job.
+  # These are non-secret identifiers; the passwords live in postgresql-secret.
+  PRODUCT_DB_NAME: product_db
+  PRODUCT_DB_USER: product_service
+  INVENTORY_DB_NAME: inventory_db
+  INVENTORY_DB_USER: inventory_service
+  PROCUREMENT_DB_NAME: procurement_db
+  PROCUREMENT_DB_USER: procurement_service
+  NOTIFICATION_DB_NAME: notification_db
+  NOTIFICATION_DB_USER: notification_service
+  SUPPLIER_DB_NAME: supplier_db
+  SUPPLIER_DB_USER: supplier_service
+  KEYCLOAK_DB_NAME: keycloak_db
+  KEYCLOAK_DB_USER: keycloak_service
