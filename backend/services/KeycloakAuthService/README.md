@@ -1131,12 +1131,11 @@ docker compose up -d --build
 
 `.env.example` documents host ports (`POSTGRES_HOST_PORT`, `KEYCLOAK_HOST_PORT`,
 `AUTH_SERVICE_HOST_PORT`, plus pending-service ports), database names
-(`AUTH_DB_NAME`, `KEYCLOAK_DB_NAME`, `PRODUCT_DB_NAME`, `INVENTORY_DB_NAME`),
-the per-service database roles (`AUTH_DB_USER`/`AUTH_DB_PASSWORD`, ...), Keycloak
-URLs, realm/client IDs, audience, and application secrets. Compose reads these
-from `.env`; keep the two files in sync. Auth Service no longer consumes the
-`AUTH_DB_*` values: they remain for PostgreSQL provisioning and the other
-services.
+(`KEYCLOAK_DB_NAME`, `PRODUCT_DB_NAME`, ...), the per-service database roles
+(`PRODUCT_DB_USER`/`PRODUCT_DB_PASSWORD`, ...), Keycloak URLs, realm/client IDs,
+audience, and application secrets. Compose reads these from `.env`; keep the two
+files in sync. Auth Service has no local database and consumes none of the
+`*_DB_*` values; they exist for PostgreSQL provisioning and the other services.
 
 `KEYCLOAK_INTERNAL_URL` and `KEYCLOAK_MANAGEMENT_HOST_PORT` exist in
 `.env.example` but are not currently consumed by `docker-compose.yml`. Auth
@@ -1149,9 +1148,10 @@ can override either value.
 `inventory-app`; replace it with the real `aud` claim from
 an issued access token before using protected endpoints.
 
-This repository does not create databases or roles. The service itself needs no
-database: Keycloak keeps its own PostgreSQL database, and the other services
-keep their own databases.
+Docker Compose does not create databases or roles; they are provisioned by the
+Ansible `postgres` role or the Kubernetes `postgres-provision` Job. This service
+needs no database: Keycloak keeps its own PostgreSQL database, and the other
+services keep their own databases.
 
 The default stack starts PostgreSQL and Keycloak. This service, Product,
 Inventory, and Procurement are declared behind the optional `pending` profile
