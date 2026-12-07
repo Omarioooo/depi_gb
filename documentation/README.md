@@ -58,11 +58,10 @@ backend/shared/               event contracts and helpers shared by the .NET ser
 frontend/                     React + TypeScript + Vite dashboard
 gateway/                      nginx config and the Dockerfile that builds the dashboard
 docker-compose.yml            full local stack
-deploy/kubernetes/helm/       Helm charts for Traefik, Argo CD, PostgreSQL, RabbitMQ, Keycloak, Jenkins
-deploy/kubernetes/k8s/        raw manifests for the services and the gateway
-deploy/kubernetes/resources/  namespaces, ConfigMaps, Ingress objects, secret templates
-deploy/argocd/                Argo CD Application that syncs the raw manifests
-ansible/                      server configuration, including the Keycloak realm
+deploy/k8s/                   Kubernetes manifests (services, gateway, infra)
+deploy/argocd/                Argo CD Application that syncs deploy/k8s
+deploy/helm/                  upstream Jenkins and Traefik charts (not deployed yet)
+ansible/                      server configuration
 documentation/                this folder
 ```
 
@@ -79,19 +78,16 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 
 **Kubernetes on kind** (see [diagrams/local-cluster.drawio](diagrams/local-cluster.drawio)):
 
-1. Images come from Docker Hub (`mmshalll/depi-gb`, one tag per service such as
-   `inventory-service-v1`), so nothing needs building or loading into kind. To ship a
-   change: build the image, tag it `mmshalll/depi-gb:<service>-v<N>`, `docker push` it,
-   and change the tag in that service's Deployment under `deploy/kubernetes/k8s/`.
-2. Follow the install order in [deploy/kubernetes/README.md](../deploy/kubernetes/README.md):
-   namespaces, secrets, the Helm releases (Traefik, Argo CD, PostgreSQL, RabbitMQ,
-   Keycloak, Jenkins), the database provision Job, then
-   `kubectl apply -f deploy/argocd/application.yaml`.
-3. Argo CD then syncs the services, gateway, ConfigMaps and Ingress objects from the
-   `infra` branch.
-4. kind publishes no ports, so reach Traefik with `kubectl port-forward`.
-   Traefik redirects HTTP to HTTPS, so the Ingress hosts need a TLS Secret or
-   cert-manager first (details in the same README).
+1. Build each image as `depi/<name>:local` and run `kind load docker-image` for it.
+   The manifests use `imagePullPolicy: Never`.
+2. Create the namespaces from `deploy/k8s/namespace.yaml`.
+3. Create the secrets from `.env`:
+   `kubectl create secret generic depi-secrets -n depi-gb-services --from-env-file=.env`
+   and the same with `infra-secrets` in `depi-gb-infra`.
+4. Install ingress-nginx and Argo CD, then `kubectl apply -f deploy/argocd/application.yaml`.
+   Argo CD applies everything under `deploy/k8s` from the `infra` branch.
+5. kind publishes no ports, so reach the app with
+   `kubectl port-forward svc/ingress-nginx-controller -n ingress-nginx 8081:80`.
 
 ## Where things stand
 
@@ -99,9 +95,9 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 |---|---|
 | Services, dashboard, gateway | Done; every service has `/health` and `/metrics` |
 | Docker Compose stack | Done |
-| Kubernetes manifests and Helm charts | Written; Argo CD syncs the raw manifests |
-| Images | Built and pushed by hand to Docker Hub (`mmshalll/depi-gb`); the manifests pull them. A new version needs a new tag in git for Argo CD to roll it out |
-| CI/CD | Not built. Plan: build and push images to a registry on every push, commit the new image tag into the manifests, let Argo CD roll it out. Jenkins is installed by Helm but has no pipeline |
-| Prometheus and Grafana | Not installed (a `monitoring` namespace exists). The `/metrics` endpoints are ready to scrape |
+| Kubernetes on kind, Argo CD sync | Done |
+| Images | Built by hand and loaded into kind; Argo CD only syncs YAML |
+| CI/CD | Not built. Plan: build and push images to a registry on every push, commit the new image tag into `deploy/k8s`, let Argo CD roll it out |
+| Prometheus and Grafana | Not installed. The `/metrics` endpoints are ready to scrape |
 | Terraform and AWS (EKS) | Not written. Target layout in [diagrams/cloud-cluster.drawio](diagrams/cloud-cluster.drawio) |
-| Keycloak realm on a fresh cluster | Created by the Ansible `keycloak` role after Keycloak starts |
+| Keycloak realm on a fresh cluster | Manual (restored from a database dump) |
