@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  namespace: services
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification-service
+  template:
+    metadata:
+      labels:
+        app: notification-service
+    spec:
+      containers:
+      - name: notification-service
+        image: depi/notification-service:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        # Must come before the connection string: $(NOTIFICATION_DB_PASSWORD)
+        # only expands variables declared earlier.
+        - name: NOTIFICATION_DB_PASSWORD
+          valueFrom: { secretKeyRef: { name: services-secrets, key: NOTIFICATION_DB_PASSWORD } }
+        - name: ConnectionStrings__Notifications
+          value: "Host=postgresql.infra.svc.cluster.local;Database=notification_db;Username=notification_service;Password=$(NOTIFICATION_DB_PASSWORD)"
+        - name: RabbitMq__Host
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: RABBITMQ_HOST } }
+        - name: RabbitMq__User
+          valueFrom: { secretKeyRef: { name: services-secrets, key: RABBITMQ_USER } }
+        - name: RabbitMq__Password
+          valueFrom: { secretKeyRef: { name: services-secrets, key: RABBITMQ_PASSWORD } }
+        - name: Notification__MaxDeliveries
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: NOTIFICATION_MAX_DELIVERIES } }
+        - name: Notification__RetryDelaySeconds
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: NOTIFICATION_RETRY_DELAY_SECONDS } }
+        - name: Keycloak__BaseUrl
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_BASE_URL } }
+        - name: Keycloak__Realm
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_REALM } }
+        - name: Keycloak__Audience
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_AUDIENCE } }
+        - name: Keycloak__Issuer
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_ISSUER } }
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi", cpu: "500m" }
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          initialDelaySeconds: 20

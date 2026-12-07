@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+  namespace: services
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: product-service
+  template:
+    metadata:
+      labels:
+        app: product-service
+    spec:
+      containers:
+      - name: product-service
+        image: depi/product-service:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        # Must come before the connection string: $(PRODUCT_DB_PASSWORD) only
+        # expands variables declared earlier.
+        - name: PRODUCT_DB_PASSWORD
+          valueFrom: { secretKeyRef: { name: services-secrets, key: PRODUCT_DB_PASSWORD } }
+        - name: ConnectionStrings__Products
+          value: "Host=postgresql.infra.svc.cluster.local;Database=product_db;Username=product_service;Password=$(PRODUCT_DB_PASSWORD)"
+        - name: Keycloak__BaseUrl
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_BASE_URL } }
+        - name: Keycloak__Realm
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_REALM } }
+        - name: Keycloak__Audience
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_AUDIENCE } }
+        - name: Keycloak__Issuer
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_ISSUER } }
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi", cpu: "500m" }
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          initialDelaySeconds: 20
