@@ -1,19 +1,68 @@
 ---
+- name: Find system admin user
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/users?username={{ keycloak_system_admin_username | urlencode }}&exact=true"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: system_admin_lookup
+  no_log: true
+
 - name: Create system admin user
-  middleware_automation.keycloak.keycloak_user:
-    auth_keycloak_url: "{{ keycloak_url }}"
-    auth_username: "{{ keycloak_admin_user }}"
-    auth_password: "{{ vault_keycloak_admin_password }}"
-    realm: "{{ realm_name }}"
-    username: "{{ keycloak_system_admin_username }}"
-    firstName: "{{ keycloak_system_admin_first_name }}"
-    lastName: "{{ keycloak_system_admin_last_name }}"
-    email: "{{ keycloak_system_admin_email }}"
-    enabled: true
-    emailVerified: true
-    credentials:
-      - type: password
-        value: "{{ vault_keycloak_system_admin_password }}"
-        temporary: false
-    state: present
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/users"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      username: "{{ keycloak_system_admin_username }}"
+      firstName: "{{ keycloak_system_admin_first_name }}"
+      lastName: "{{ keycloak_system_admin_last_name }}"
+      email: "{{ keycloak_system_admin_email }}"
+      enabled: true
+      emailVerified: true
+      credentials:
+        - type: password
+          value: "{{ vault_keycloak_system_admin_password }}"
+          temporary: false
+    status_code: 201
+  when: system_admin_lookup.json | length == 0
+  no_log: true
+
+- name: Update existing system admin user
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/users/{{ system_admin_lookup.json[0].id }}"
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      username: "{{ keycloak_system_admin_username }}"
+      firstName: "{{ keycloak_system_admin_first_name }}"
+      lastName: "{{ keycloak_system_admin_last_name }}"
+      email: "{{ keycloak_system_admin_email }}"
+      enabled: true
+      emailVerified: true
+    status_code: 204
+  when: system_admin_lookup.json | length > 0
+  no_log: true
+
+- name: Set system admin password
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/users/{{ system_admin_lookup.json[0].id }}/reset-password"
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      type: password
+      value: "{{ vault_keycloak_system_admin_password }}"
+      temporary: false
+    status_code: 204
+  when: system_admin_lookup.json | length > 0
   no_log: true

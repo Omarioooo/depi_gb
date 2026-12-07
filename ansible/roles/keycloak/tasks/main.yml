@@ -17,7 +17,6 @@
 
 - name: Create the default users
   ansible.builtin.import_tasks: users.yml
-  when: skipped
   
 - name: Sync the Auth Service Keycloak settings
   ansible.builtin.import_tasks: auth_env.yml
