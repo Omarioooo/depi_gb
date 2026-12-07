@@ -80,8 +80,8 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 **Kubernetes on kind** (see [diagrams/local-cluster.drawio](diagrams/local-cluster.drawio)):
 
 1. Images come from Docker Hub (`mmshalll/depi-gb`, one tag per service such as
-   `inventory-service-v1`), so nothing needs building or loading into kind. To ship a
-   change: build the image, tag it `mmshalll/depi-gb:<service>-v<N>`, `docker push` it,
+   `inventory-service-c1332a6`), so nothing needs building or loading into kind. To ship a
+   change: build the image, tag it `mmshalll/depi-gb:<service>-<commit hash>` (`git rev-parse --short HEAD`), `docker push` it,
    and change the tag in that service's Deployment under `deploy/kubernetes/k8s/`.
 2. Follow the install order in [deploy/kubernetes/README.md](../deploy/kubernetes/README.md):
    namespaces, secrets, the Helm releases (Traefik, Argo CD, PostgreSQL, RabbitMQ,

@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
       - name: notification-service
-        image: mmshalll/depi-gb:notification-service-v1
+        image: mmshalll/depi-gb:notification-service-c1332a6
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
