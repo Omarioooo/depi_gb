@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+    spec:
+      containers:
+      - name: keycloak
+        image: quay.io/keycloak/keycloak:26.8.2
+        args: ["start"]
+        ports:
+        - containerPort: 8080
+          name: http
+        - containerPort: 9000
+          name: management
+        env:
+        - name: KC_BOOTSTRAP_ADMIN_USERNAME
+          valueFrom: { secretKeyRef: { name: infra-secrets, key: KEYCLOAK_ADMIN_USERNAME } }
+        - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+          valueFrom: { secretKeyRef: { name: infra-secrets, key: KEYCLOAK_ADMIN_PASSWORD } }
+        - name: KC_DB
+          value: postgres
+        - name: KEYCLOAK_DB_NAME
+          valueFrom: { configMapKeyRef: { name: infra-configmap, key: KEYCLOAK_DB_NAME } }
+        # Must come after KEYCLOAK_DB_NAME: $(VAR) only expands earlier vars.
+        - name: KC_DB_URL
+          value: jdbc:postgresql://postgres:5432/$(KEYCLOAK_DB_NAME)
+        - name: KC_DB_USERNAME
+          valueFrom: { configMapKeyRef: { name: infra-configmap, key: KEYCLOAK_DB_USER } }
+        - name: KC_DB_PASSWORD
+          valueFrom: { secretKeyRef: { name: infra-secrets, key: KEYCLOAK_DB_PASSWORD } }
+        - name: KC_HOSTNAME
+          valueFrom: { configMapKeyRef: { name: infra-configmap, key: KC_HOSTNAME } }
+        - name: KC_HTTP_ENABLED
+          value: "true"
+        - name: KC_HEALTH_ENABLED
+          value: "true"
+        resources:
+          requests: { memory: "512Mi", cpu: "200m" }
+          limits:   { memory: "1536Mi", cpu: "2" }
+        # "start" builds Keycloak on first boot, which can take a few minutes: allow up to 5.
+        startupProbe:
+          httpGet: { path: /health/started, port: 9000 }
+          periodSeconds: 10
+          failureThreshold: 30
+        readinessProbe:
+          httpGet: { path: /health/ready, port: 9000 }
+          periodSeconds: 10
+        livenessProbe:
+          httpGet: { path: /health/live, port: 9000 }
+          periodSeconds: 20

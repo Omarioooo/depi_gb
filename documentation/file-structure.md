@@ -6,7 +6,7 @@ one database per service, a single API gateway, RabbitMQ events, a React dashboa
 and the required DevOps pipeline.
 
 Stack: **.NET 10 / ASP.NET Core**, **React + TypeScript + Vite**, **PostgreSQL**,
-**RabbitMQ**, **Keycloak**, **nginx** (gateway), **Nginx Ingress**, **Docker**,
+**RabbitMQ**, **Keycloak**, **nginx** (gateway), **Traefik Ingress**, **Docker**,
 **Kubernetes**, **Jenkins**, **Terraform**, **Ansible**, **Prometheus + Grafana**.
 
 > `bin/`, `obj/`, `node_modules/`, and `dist/` are build output and are not shown.
@@ -19,7 +19,7 @@ Stack: **.NET 10 / ASP.NET Core**, **React + TypeScript + Vite**, **PostgreSQL**
 |---|---|
 | Database per service | Each service has its own `<Service>DbContext` and database. No shared tables or cross-database joins. |
 | Independent deployability | Each service has its own `.csproj` and `Dockerfile`. Jenkins builds and deploys them separately. |
-| Single entry point | Only the Nginx Ingress is public; the gateway and services are cluster-internal. |
+| Single entry point | Only the Traefik Ingress is public; the gateway and services are cluster-internal. |
 | Loose coupling | Cross-service references are IDs only. Services never reference another service's project. |
 | Async events | Inventory publishes stock events; Notification and Reporting consume them. |
 | Contract-first | `DepiGb.Shared` contains event contracts and transport helpers only — no business logic. |
@@ -36,9 +36,9 @@ Stack: **.NET 10 / ASP.NET Core**, **React + TypeScript + Vite**, **PostgreSQL**
 | Low-stock alert service | `backend/services/Notification/` |
 | Web dashboard | `frontend/` |
 | CI/CD pipeline | `Jenkinsfile` |
-| Kubernetes deployment | `deploy/k8s/`, synced by Argo CD from `deploy/argocd/application.yaml` |
-| Prometheus monitoring | `infra/monitoring/`, `deploy/k8s/monitoring.yaml` (planned) |
-| Nginx for dashboard access | `gateway/` (nginx serves the dashboard and routes `/api`), `deploy/k8s/gateway/ingress.yaml` |
+| Kubernetes deployment | `deploy/kubernetes/` (Helm for infrastructure, raw manifests for services), synced by Argo CD from `deploy/argocd/application.yaml` |
+| Prometheus monitoring | `infra/monitoring/`, `deploy/kubernetes/k8s/monitoring.yaml` (planned) |
+| Nginx for dashboard access | `gateway/` (nginx serves the dashboard and routes `/api`), `deploy/kubernetes/k8s/gateway/ingress.yaml` |
 | Terraform for AWS EC2, S3, VPC | `infra/terraform/` |
 | Ansible configuration | `infra/ansible/` |
 | Git repository | Repository root |
@@ -62,8 +62,8 @@ depi_gb/
 ├── frontend/                    # React dashboard
 ├── gateway/                     # nginx: serves the dashboard and routes /api to the services
 ├── deploy/
-│   ├── k8s/                     # Kubernetes manifests
-│   └── argocd/                  # Argo CD Application that syncs deploy/k8s
+│   ├── kubernetes/             # Helm charts + raw manifests + namespaces/configmaps/secrets/ingress
+│   └── argocd/                 # Argo CD Application that syncs the raw manifest paths
 ├── infra/
 │   ├── terraform/               # AWS VPC, EC2, S3
 │   ├── ansible/                 # Server and cluster configuration
@@ -206,20 +206,26 @@ frontend/
 ```text
 deploy/
 ├── argocd/
-│   └── application.yaml         # Argo CD syncs deploy/k8s (recursive) from git
-└── k8s/
-    ├── namespace.yaml           # depi-gb-services and depi-gb-infra
-    ├── configmap.yaml           # depi-config: service settings, gateway DNS and trusted proxy
-    ├── secret.yaml.example      # depi-secrets template (keys match .env)
-    ├── infra/                   # namespace depi-gb-infra
-    │   ├── configmap.yaml       # infra-config
-    │   ├── secret.yaml.example  # infra-secrets template
-    │   ├── postgres/            # StatefulSet + PVC, Service, init script (all databases + Keycloak login)
-    │   ├── rabbitmq/            # StatefulSet + PVC, Service (5672, 15672)
-    │   └── keycloak/            # Deployment, Service
-    ├── services/                # namespace depi-gb-services
-    │   └── <service>/           # deployment.yaml + service.yaml for each of the 7 services
-    └── gateway/                 # nginx Deployment, Service, Ingress (/ -> gateway)
+│   └── application.yaml         # Argo CD syncs namespaces + configmaps + k8s + ingress
+└── kubernetes/
+    ├── README.md                # authoritative install order, versions, TLS prerequisites
+    ├── helm/
+    │   ├── traefik/             # chart 43.1.0; upstream values.yaml + values-k8s.yaml
+    │   ├── argocd/              # wrapper around argo-cd 8.3.1 + values.yaml
+    │   ├── postgresql/          # chart 18.12.32; one server, databases via Job
+    │   ├── rabbitmq/            # chart 16.0.14
+    │   ├── keycloak/            # chart 25.2.0, external PostgreSQL
+    │   └── jenkins/             # chart 5.14.10
+    ├── k8s/
+    │   ├── infra/postgres-provision/  # idempotent database/role Job
+    │   ├── services/            # namespace services: 7 Deployments + Services
+    │   └── gateway/             # nginx Deployment, Service, Ingress
+    ├── resources/
+    │   ├── namespaces/          # services, infra, monitoring, argocd, traefik
+    │   ├── configmaps/          # services-configmap, infra-configmap
+    │   ├── secrets/             # *.example.yaml tracked; real payloads git-ignored
+    │   └── ingress/             # Traefik Ingresses for Argo CD, Jenkins, Keycloak, RabbitMQ UI
+    └── legacy/raw-infra/        # reference only; never applied
 ```
 
 Planned, not built yet: `hpa.yaml` (autoscaling) and `monitoring.yaml`
@@ -227,14 +233,27 @@ Planned, not built yet: `hpa.yaml` (autoscaling) and `monitoring.yaml`
 
 Notes:
 
+- Helm is authoritative for Traefik, Argo CD, PostgreSQL, RabbitMQ, Keycloak, and
+  Jenkins. Raw manifests are authoritative for the application services and the
+  nginx gateway. Do not deploy both a raw and a Helm copy of the same component.
+- The Bitnami PostgreSQL chart creates one server; `postgres-provision` creates
+  one database and login role per service. Keycloak uses `keycloak_db` /
+  `keycloak_service`.
+- Secrets are `postgresql-secret`, `rabbitmq-secret`, `keycloak-secret`,
+  `jenkins-admin-secret` (namespace `infra`) and `services-secrets` (namespace
+  `services`). Templates are `*.example.yaml` with `CHANGE_ME`; real payloads are
+  git-ignored. The per-service database passwords intentionally exist in both
+  namespaces.
 - Every Deployment defines resource requests/limits and readiness/liveness probes.
-- Secret templates are named `*.yaml.example` so `kubectl apply -R` and Argo CD never
-  create placeholder Secrets. Create the real ones from `.env` with
-  `kubectl create secret generic ... --from-env-file=.env`.
-- Services reach infra across namespaces as `<name>.depi-gb-infra`.
-- Services run migrations at startup. For production, replace this with one
-  Kubernetes Job per service.
-- `ingress-nginx` must be installed in the cluster; `ingress.yaml` only defines the route.
+- Services run migrations at startup. `postgres-provision` only creates the
+  databases and roles; it does not run application migrations.
+- `traefik` is the only external entry point (`ingressClassName: traefik`);
+  application Services stay ClusterIP. No Ingress exposes PostgreSQL or AMQP.
+- TLS is not configured in Git: HTTP is redirected to HTTPS, but a certificate
+  resolver or TLS Secret must be supplied before the routes work. Placeholder
+  hosts (`argocd.local`, `auth.example.com`, `jenkins.example.com`,
+  `rabbitmq.example.com`) must be replaced consistently in the Ingresses,
+  `services-configmap`, and the Keycloak/Argo CD values.
 - `monitoring.yaml` mounts ConfigMaps generated from `infra/monitoring/` and runs
   node-exporter for host/container metrics.
 - `NetworkPolicy` is optional at this stage; if added, allow only gateway → services,
