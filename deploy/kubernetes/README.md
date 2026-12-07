@@ -15,6 +15,7 @@ reference material and is never applied.
 | RabbitMQ | Helm (`helm/rabbitmq`, chart 16.0.14) | `infra` | release `rabbitmq` |
 | Keycloak | Helm (`helm/keycloak`, chart 25.2.0) | `infra` | release `keycloak` |
 | Jenkins | Helm (`helm/jenkins`, chart 5.14.10) | `infra` | release `jenkins` |
+| Prometheus, Grafana, Alertmanager | Helm (`helm/monitoring`, kube-prometheus-stack 94.5.0) | `monitoring` | release `depi-monitoring` |
 | Application services + gateway | Raw manifests (`k8s/`), synced by Argo CD | `services` | Deployments/Services |
 | ConfigMaps and namespaces | Raw manifests (`resources/`) | `services`, `infra` | see files |
 | Ingress | Raw manifests (`resources/ingress/`) | per backend | Traefik `Ingress` objects |
@@ -142,7 +143,16 @@ helm upgrade --install jenkins deploy/kubernetes/helm/jenkins \
 # 7. Argo CD Application. Its sync adopts the existing postgres-provision Job
 #    and creates the ConfigMaps, application workloads and Ingresses.
 kubectl apply -f deploy/argocd/application.yaml
+
+# 8. Monitoring. Argo CD supplies the application Services it discovers.
+helm dependency build deploy/kubernetes/helm/monitoring
+helm upgrade --install depi-monitoring deploy/kubernetes/helm/monitoring \
+  -n monitoring -f deploy/kubernetes/helm/monitoring/values-k8s.yaml \
+  --wait --timeout 10m
 ```
+
+See the [monitoring runbook](helm/monitoring/README.md) for dashboards, credentials,
+scrape verification, and the alert demo.
 
 The `postgres-provision` Job is idempotent in its SQL, but a Kubernetes Job is
 immutable. After changing a database password, delete the finished Job and let
