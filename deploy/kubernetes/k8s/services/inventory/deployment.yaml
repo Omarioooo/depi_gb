@@ -15,8 +15,8 @@ spec:
     spec:
       containers:
       - name: inventory-service
-        image: depi/inventory-service:local
-        imagePullPolicy: Never
+        image: mmshalll/depi-gb:inventory-service-v1
+        imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
         env:

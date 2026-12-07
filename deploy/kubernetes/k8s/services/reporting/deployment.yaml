@@ -15,8 +15,8 @@ spec:
     spec:
       containers:
       - name: reporting-service
-        image: depi/reporting-service:local
-        imagePullPolicy: Never
+        image: mmshalll/depi-gb:reporting-service-v1
+        imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
         # No database: builds each report from the Product and Inventory APIs with the caller's token.

@@ -79,8 +79,10 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 
 **Kubernetes on kind** (see [diagrams/local-cluster.drawio](diagrams/local-cluster.drawio)):
 
-1. Build each image as `depi/<name>:local` and run `kind load docker-image` for it.
-   The service manifests use `imagePullPolicy: Never`.
+1. Images come from Docker Hub (`mmshalll/depi-gb`, one tag per service such as
+   `inventory-service-v1`), so nothing needs building or loading into kind. To ship a
+   change: build the image, tag it `mmshalll/depi-gb:<service>-v<N>`, `docker push` it,
+   and change the tag in that service's Deployment under `deploy/kubernetes/k8s/`.
 2. Follow the install order in [deploy/kubernetes/README.md](../deploy/kubernetes/README.md):
    namespaces, secrets, the Helm releases (Traefik, Argo CD, PostgreSQL, RabbitMQ,
    Keycloak, Jenkins), the database provision Job, then
@@ -98,7 +100,7 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 | Services, dashboard, gateway | Done; every service has `/health` and `/metrics` |
 | Docker Compose stack | Done |
 | Kubernetes manifests and Helm charts | Written; Argo CD syncs the raw manifests |
-| Images | Built by hand and loaded into kind; Argo CD only syncs YAML |
+| Images | Built and pushed by hand to Docker Hub (`mmshalll/depi-gb`); the manifests pull them. A new version needs a new tag in git for Argo CD to roll it out |
 | CI/CD | Not built. Plan: build and push images to a registry on every push, commit the new image tag into the manifests, let Argo CD roll it out. Jenkins is installed by Helm but has no pipeline |
 | Prometheus and Grafana | Not installed (a `monitoring` namespace exists). The `/metrics` endpoints are ready to scrape |
 | Terraform and AWS (EKS) | Not written. Target layout in [diagrams/cloud-cluster.drawio](diagrams/cloud-cluster.drawio) |
