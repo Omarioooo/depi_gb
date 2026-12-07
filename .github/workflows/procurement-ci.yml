@@ -1,0 +1,335 @@
+name: Procurement CI
+
+on:
+  pull_request:
+    branches: [services, main]
+  push:
+    branches: [services, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: procurement-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SERVICE_DIR: backend/services/Procurement
+  IMAGE_NAME: procurement-service
+  KUBECONFORM_VERSION: "0.6.7"
+
+jobs:
+  changes:
+    name: Detect procurement changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      procurement: ${{ github.event_name != 'pull_request' || steps.filter.outputs.procurement == 'true' }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+
+      - name: Filter procurement paths
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            procurement:
+              - 'backend/services/Procurement/**'
+              - 'k8s/services/procurement/**'
+              - '.github/workflows/procurement-ci.yml'
+
+  lint:
+    name: Lint & validate
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.procurement == 'true'
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Lint Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: ${{ env.SERVICE_DIR }}/Dockerfile
+          failure-threshold: error
+
+      - name: Validate Kubernetes manifests with kubeconform
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            -o /tmp/kubeconform.tar.gz
+          tar -xzf /tmp/kubeconform.tar.gz -C /tmp kubeconform
+          /tmp/kubeconform -strict -summary \
+            k8s/services/procurement/deployment.yaml \
+            k8s/services/procurement/service.yaml
+
+  build-and-test:
+    name: Build, test & coverage
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.procurement == 'true'
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run build, tests, and JaCoCo coverage
+        working-directory: ${{ env.SERVICE_DIR }}
+        run: ./gradlew clean check --no-daemon
+
+      - name: Summarize test and coverage results
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Procurement Build & Test Summary"
+            if compgen -G "${SERVICE_DIR}/build/test-results/test/TEST-*.xml" > /dev/null; then
+              python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          tests = failures = errors = skipped = 0
+          for path in sorted(glob.glob("backend/services/Procurement/build/test-results/test/TEST-*.xml")):
+              root = ET.parse(path).getroot()
+              tests += int(root.attrib.get("tests", 0))
+              failures += int(root.attrib.get("failures", 0))
+              errors += int(root.attrib.get("errors", 0))
+              skipped += int(root.attrib.get("skipped", 0))
+          passed = tests - failures - errors - skipped
+          print(f"- **Tests:** {tests} total | {passed} passed | {failures} failed | {errors} errors | {skipped} skipped")
+          PY
+            else
+              echo "- **Tests:** no JUnit XML results produced"
+            fi
+            JACOCO_XML="${SERVICE_DIR}/build/reports/jacoco/test/jacocoTestReport.xml"
+            if [ -f "${JACOCO_XML}" ]; then
+              python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("backend/services/Procurement/build/reports/jacoco/test/jacocoTestReport.xml").getroot()
+          for c in root.findall("counter"):
+              if c.attrib["type"] in ("LINE", "BRANCH"):
+                  covered = int(c.attrib["covered"])
+                  missed = int(c.attrib["missed"])
+                  total = covered + missed
+                  pct = (covered / total * 100.0) if total else 0.0
+                  print(f"- **JaCoCo {c.attrib['type'].title()} Coverage:** {pct:.1f}% ({covered}/{total})")
+          PY
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish PR test report
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: dorny/test-reporter@v1
+        with:
+          name: Procurement JUnit Results
+          path: backend/services/Procurement/build/test-results/test/TEST-*.xml
+          reporter: java-junit
+          fail-on-error: true
+
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: procurement-test-and-coverage-reports
+          path: |
+            ${{ env.SERVICE_DIR }}/build/reports/tests/
+            ${{ env.SERVICE_DIR }}/build/test-results/
+            ${{ env.SERVICE_DIR }}/build/reports/jacoco/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  docker:
+    name: Container build, scan & smoke test
+    runs-on: ubuntu-latest
+    needs: [changes, lint, build-and-test]
+    if: needs.changes.outputs.procurement == 'true'
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: procurement_db
+          POSTGRES_USER: procurement
+          POSTGRES_PASSWORD: procurement
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U procurement -d procurement_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build Docker image with cache
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.SERVICE_DIR }}
+          file: ${{ env.SERVICE_DIR }}/Dockerfile
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha,scope=procurement-docker
+          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=gha,scope=procurement-docker,mode=max' || '' }}
+
+      - name: Verify non-root container user
+        run: |
+          set -euo pipefail
+          container_user="$(docker inspect --format '{{.Config.User}}' "${IMAGE_NAME}:${GITHUB_SHA}")"
+          echo "Configured container user: ${container_user}"
+          if [ -z "${container_user}" ] || [ "${container_user}" = "root" ] || [ "${container_user}" = "0" ] || [[ "${container_user}" == 0:* ]]; then
+            echo "Container must not run as root"
+            exit 1
+          fi
+
+      - name: Scan image for vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+      - name: Smoke test container (Flyway, health, metrics, auth boundary)
+        run: |
+          set -euo pipefail
+          docker run --detach --name procurement-smoke \
+            --network host \
+            -e SERVER_PORT=8080 \
+            -e SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:5432/procurement_db \
+            -e SPRING_DATASOURCE_USERNAME=procurement \
+            -e SPRING_DATASOURCE_PASSWORD=procurement \
+            -e SERVICES_INVENTORY=http://127.0.0.1:18080 \
+            -e KEYCLOAK_BASE_URL=http://127.0.0.1:18081 \
+            -e KEYCLOAK_REALM=auth-realm \
+            -e KEYCLOAK_AUDIENCE=account \
+            -e KEYCLOAK_ISSUER=http://127.0.0.1:18081/realms/auth-realm \
+            "${IMAGE_NAME}:${GITHUB_SHA}"
+
+          healthy=false
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:8080/health | grep -q '"status":"UP"'; then
+              healthy=true
+              break
+            fi
+            sleep 3
+          done
+
+          if [ "${healthy}" != "true" ]; then
+            echo "Container failed health check"
+            docker logs procurement-smoke
+            exit 1
+          fi
+
+          echo "1. Health endpoint passed"
+          curl --fail --silent http://127.0.0.1:8080/health
+          echo ""
+
+          echo "2. Verifying Prometheus /metrics endpoint"
+          curl --fail --silent http://127.0.0.1:8080/metrics | grep -q "jvm_memory_used_bytes"
+
+          echo "3. Verifying protected API fails closed (401 without JWT)"
+          status_code="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/api/purchase-orders)"
+          if [ "${status_code}" != "401" ]; then
+            echo "Expected 401 for unauthenticated /api/purchase-orders, got ${status_code}"
+            docker logs procurement-smoke
+            exit 1
+          fi
+          echo "All smoke checks passed."
+
+      - name: Clean up smoke container
+        if: always()
+        run: docker rm --force procurement-smoke 2>/dev/null || true
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/services' || github.ref == 'refs/heads/main')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image to GHCR
+        id: push
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/services' || github.ref == 'refs/heads/main')
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.SERVICE_DIR }}
+          file: ${{ env.SERVICE_DIR }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=procurement-docker
+
+      - name: Attest build provenance
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/services' || github.ref == 'refs/heads/main')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  ci-status:
+    name: Procurement CI gate
+    runs-on: ubuntu-latest
+    needs: [changes, lint, build-and-test, docker]
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - name: Check pipeline job results
+        run: |
+          set -euo pipefail
+          for result in \
+            "${{ needs.changes.result }}" \
+            "${{ needs.lint.result }}" \
+            "${{ needs.build-and-test.result }}" \
+            "${{ needs.docker.result }}"; do
+            if [ "${result}" != "success" ] && [ "${result}" != "skipped" ]; then
+              echo "Pipeline failed: one or more required jobs ended with status '${result}'"
+              exit 1
+            fi
+          done
+          echo "Procurement CI gate passed."
