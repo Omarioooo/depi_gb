@@ -1,0 +1,25 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "ci"
+
+  - package-ecosystem: "gradle"
+    directory: "/backend/services/Procurement"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "procurement"
+
+  - package-ecosystem: "docker"
+    directory: "/backend/services/Procurement"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "procurement"
