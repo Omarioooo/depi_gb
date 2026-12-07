@@ -33,16 +33,16 @@ WORKDIR /app
 RUN apt-get update \
     && apt-get install --no-install-recommends --yes curl \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system spring \
-    && useradd --system --gid spring --home-dir /app --shell /usr/sbin/nologin spring
+    && groupadd --system --gid 10001 spring \
+    && useradd --system --uid 10001 --gid 10001 --home-dir /app --shell /usr/sbin/nologin spring
 
-USER spring:spring
+USER 10001:10001
 
 ENV SERVER_PORT=8080
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl --fail --silent http://127.0.0.1:8080/health || exit 1
+    CMD ["curl", "--fail", "--silent", "http://127.0.0.1:8080/health"]
 
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 
