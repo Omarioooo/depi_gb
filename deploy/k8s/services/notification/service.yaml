@@ -3,9 +3,12 @@ kind: Service
 metadata:
   name: notification-service
   namespace: depi-gb-services
+  labels:
+    app.kubernetes.io/part-of: depi-gb
 spec:
   selector:
     app: notification-service
   ports:
-  - port: 8080
+  - name: http
+    port: 8080
     targetPort: 8080

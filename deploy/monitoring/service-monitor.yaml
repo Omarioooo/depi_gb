@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: depi-gb-backend
+  labels:
+    release: depi-monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - depi-gb-services
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: depi-gb
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      relabelings:
+        - targetLabel: job
+          replacement: depi-gb-backend

@@ -1,0 +1,26 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: depi-gb-backend
+  labels:
+    release: depi-monitoring
+spec:
+  groups:
+    - name: depi-gb-backend
+      rules:
+        - alert: DepiBackendServiceDown
+          expr: max by (namespace, service) (up{job="depi-gb-backend"} or on (namespace, service) (0 * kube_service_info{namespace="depi-gb-services",service=~"(auth|inventory|notification|procurement|product|reporting|supplier)-service"})) == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Metrics unavailable for {{ $labels.service }}"
+            description: "Prometheus has had no successful scrape for this service for 5 minutes. Check the pods, service endpoints, and /metrics."
+        - alert: DepiBackendDiscoveryMissing
+          expr: absent(up{job="depi-gb-backend"})
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "DEPI backend scrape targets are missing"
+            description: "Check the application namespace, the ServiceMonitor selector, and Prometheus service discovery."
