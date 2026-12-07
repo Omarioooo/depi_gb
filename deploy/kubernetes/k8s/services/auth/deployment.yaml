@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: services
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: auth-service
+  template:
+    metadata:
+      labels:
+        app: auth-service
+    spec:
+      containers:
+      - name: auth-service
+        image: depi/auth-service:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        # Keycloak is the identity store. This service has no local database.
+        - name: Keycloak__BaseUrl
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_BASE_URL } }
+        - name: Keycloak__Realm
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_REALM } }
+        - name: Keycloak__ClientId
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_CLIENT_ID } }
+        - name: Keycloak__ClientSecret
+          valueFrom: { secretKeyRef: { name: services-secrets, key: KEYCLOAK_CLIENT_SECRET } }
+        - name: Keycloak__AdminClientId
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_ADMIN_CLIENT_ID } }
+        - name: Keycloak__AdminClientSecret
+          valueFrom: { secretKeyRef: { name: services-secrets, key: KEYCLOAK_ADMIN_CLIENT_SECRET } }
+        - name: Keycloak__Audience
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_AUDIENCE } }
+        - name: Keycloak__Issuer
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_ISSUER } }
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi", cpu: "500m" }
+        readinessProbe:
+          tcpSocket: { port: 8080 }
+        livenessProbe:
+          tcpSocket: { port: 8080 }
+          initialDelaySeconds: 20

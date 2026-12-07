@@ -68,6 +68,9 @@ id_ecdsa*
 **/secret.yaml
 !**/secrets.example.yaml
 !**/secret.example.yaml
+# Vendored Helm charts legitimately contain templates with these names.
+!deploy/kubernetes/helm/**/templates/secrets.yaml
+!deploy/kubernetes/helm/**/templates/secret.yaml
 kubeconfig
 *.kubeconfig
 .kube/
@@ -258,3 +261,30 @@ trivy-results.*
 AGENTS.md
 .freebuff/
 .claude
+
+#--------------------------------------------------------------------------
+# Kubernetes real secrets under deploy/secrets: never commit; keep only examples
+# (existing **/secret.yaml & **/secrets.yaml rules do NOT cover arbitrary names here)
+#--------------------------------------------------------------------------
+deploy/secrets/*
+!deploy/secrets/
+!deploy/secrets/.gitkeep
+!deploy/secrets/*.example.yaml
+!deploy/secrets/*.example.yml
+
+#--------------------------------------------------------------------------
+# Kubernetes real Secret payloads: commit only *.example.yaml templates
+# (postgresql-secret.yaml, rabbitmq-secret.yaml, keycloak-secret.yaml,
+#  jenkins-admin-secret.yaml, services-secrets.yaml, ...)
+#--------------------------------------------------------------------------
+deploy/kubernetes/resources/secrets/*.yaml
+deploy/kubernetes/resources/secrets/*.yml
+!deploy/kubernetes/resources/secrets/*.example.yaml
+!deploy/kubernetes/resources/secrets/*.example.yml
+
+# Explicit real payloads (covered by the patterns above; kept for clarity).
+deploy/kubernetes/resources/secrets/postgresql-secret.yaml
+deploy/kubernetes/resources/secrets/rabbitmq-secret.yaml
+deploy/kubernetes/resources/secrets/keycloak-secret.yaml
+deploy/kubernetes/resources/secrets/jenkins-admin-secret.yaml
+deploy/kubernetes/resources/secrets/services-secrets.yaml

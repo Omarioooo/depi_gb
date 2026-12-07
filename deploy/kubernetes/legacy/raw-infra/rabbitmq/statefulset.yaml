@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: infra
+spec:
+  # A StatefulSet keeps the pod name (rabbitmq-0), and RabbitMQ stores its data under that name.
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      containers:
+      - name: rabbitmq
+        image: rabbitmq:4-management
+        ports:
+        - containerPort: 5672
+          name: amqp
+        - containerPort: 15672
+          name: management
+        env:
+        - name: RABBITMQ_DEFAULT_USER
+          valueFrom: { secretKeyRef: { name: infra-secrets, key: RABBITMQ_USER } }
+        - name: RABBITMQ_DEFAULT_PASS
+          valueFrom: { secretKeyRef: { name: infra-secrets, key: RABBITMQ_PASSWORD } }
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/rabbitmq
+        resources:
+          requests: { memory: "256Mi", cpu: "100m" }
+          limits:   { memory: "1Gi", cpu: "1" }
+        readinessProbe:
+          exec: { command: ["rabbitmq-diagnostics", "-q", "ping"] }
+          periodSeconds: 10
+          timeoutSeconds: 10
+        livenessProbe:
+          exec: { command: ["rabbitmq-diagnostics", "-q", "ping"] }
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      resources:
+        requests: { storage: 1Gi }

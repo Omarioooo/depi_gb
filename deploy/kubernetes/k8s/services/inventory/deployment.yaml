@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-service
+  namespace: services
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: inventory-service
+  template:
+    metadata:
+      labels:
+        app: inventory-service
+    spec:
+      containers:
+      - name: inventory-service
+        image: depi/inventory-service:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        # Must come before the connection string: $(INVENTORY_DB_PASSWORD) only
+        # expands variables declared earlier.
+        - name: INVENTORY_DB_PASSWORD
+          valueFrom: { secretKeyRef: { name: services-secrets, key: INVENTORY_DB_PASSWORD } }
+        - name: ConnectionStrings__Inventory
+          value: "Host=postgresql.infra.svc.cluster.local;Database=inventory_db;Username=inventory_service;Password=$(INVENTORY_DB_PASSWORD)"
+        - name: Services__Product
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: PRODUCT_SERVICE_URL } }
+        - name: RabbitMq__Host
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: RABBITMQ_HOST } }
+        - name: RabbitMq__User
+          valueFrom: { secretKeyRef: { name: services-secrets, key: RABBITMQ_USER } }
+        - name: RabbitMq__Password
+          valueFrom: { secretKeyRef: { name: services-secrets, key: RABBITMQ_PASSWORD } }
+        - name: Keycloak__BaseUrl
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_BASE_URL } }
+        - name: Keycloak__Realm
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_REALM } }
+        - name: Keycloak__Audience
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_AUDIENCE } }
+        - name: Keycloak__Issuer
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_ISSUER } }
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi", cpu: "500m" }
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          initialDelaySeconds: 20

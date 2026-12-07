@@ -1,0 +1,43 @@
+# Project overrides for the Bitnami RabbitMQ chart 16.0.14 (RabbitMQ 4.1.3).
+# Install with:
+#   helm upgrade --install rabbitmq . -n infra -f values-k8s.yaml
+#
+# The chart defaults stay in values.yaml. Do not copy values.yaml over them.
+
+fullnameOverride: rabbitmq
+
+replicaCount: 1
+
+auth:
+  # Non-secret username. It must match RABBITMQ_USER in services-secrets and
+  # .env.example.
+  username: depi
+  existingPasswordSecret: rabbitmq-secret
+  # Chart 16 defaults this key to rabbitmq-password. Set it explicitly so a
+  # future chart default cannot silently change the Secret contract.
+  existingSecretPasswordKey: rabbitmq-password
+
+clustering:
+  enabled: false
+
+persistence:
+  enabled: true
+  storageClass: standard
+  size: 1Gi
+
+service:
+  type: ClusterIP
+  ports:
+    amqp: 5672
+    manager: 15672
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+metrics:
+  enabled: false

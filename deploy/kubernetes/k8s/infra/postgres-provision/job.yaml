@@ -1,0 +1,186 @@
+# Runs after the postgresql Helm release is ready. Read-only validation does
+# not create this Job; the cluster owner applies it (or Argo CD syncs it).
+#
+# Required Secret: postgresql-secret in namespace infra.
+# Required ConfigMap: infra-configmap in namespace infra (database/role names).
+# The per-service password values must match services-secrets in namespace
+# services; Kubernetes Secrets cannot be shared across namespaces.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-provision
+  namespace: infra
+  labels:
+    app.kubernetes.io/name: postgres-provision
+    app.kubernetes.io/part-of: postgresql
+spec:
+  backoffLimit: 6
+  completions: 1
+  parallelism: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres-provision
+        app.kubernetes.io/part-of: postgresql
+    spec:
+      restartPolicy: OnFailure
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:18-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; do
+                echo "waiting for PostgreSQL at $PGHOST:$PGPORT"
+                sleep 2
+              done
+          env:
+            - name: PGHOST
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: POSTGRES_HOST
+            - name: PGPORT
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: POSTGRES_PORT
+            - name: PGUSER
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: POSTGRES_ADMIN_USER
+      containers:
+        - name: provision
+          image: postgres:18-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /scripts/provision.sh
+          env:
+            - name: PGHOST
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: POSTGRES_HOST
+            - name: PGPORT
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: POSTGRES_PORT
+            - name: PGUSER
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: POSTGRES_ADMIN_USER
+            - name: PGDATABASE
+              value: postgres
+            - name: PGSSLMODE
+              value: disable
+            # Non-secret database/role identifiers from infra-configmap.
+            - name: PRODUCT_DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: PRODUCT_DB_NAME
+            - name: PRODUCT_DB_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: PRODUCT_DB_USER
+            - name: INVENTORY_DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: INVENTORY_DB_NAME
+            - name: INVENTORY_DB_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: INVENTORY_DB_USER
+            - name: PROCUREMENT_DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: PROCUREMENT_DB_NAME
+            - name: PROCUREMENT_DB_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: PROCUREMENT_DB_USER
+            - name: NOTIFICATION_DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: NOTIFICATION_DB_NAME
+            - name: NOTIFICATION_DB_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: NOTIFICATION_DB_USER
+            - name: SUPPLIER_DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: SUPPLIER_DB_NAME
+            - name: SUPPLIER_DB_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: SUPPLIER_DB_USER
+            - name: KEYCLOAK_DB_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: KEYCLOAK_DB_NAME
+            - name: KEYCLOAK_DB_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: infra-configmap
+                  key: KEYCLOAK_DB_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: postgres-password
+            - name: PRODUCT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: product-db-password
+            - name: INVENTORY_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: inventory-db-password
+            - name: PROCUREMENT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: procurement-db-password
+            - name: NOTIFICATION_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: notification-db-password
+            - name: SUPPLIER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: supplier-db-password
+            - name: KEYCLOAK_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: keycloak-db-password
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: postgres-provision
+            defaultMode: 0555

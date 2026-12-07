@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: services
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      containers:
+      - name: gateway
+        # nginx: serves the dashboard and routes /api to the services (built from gateway/Dockerfile).
+        image: depi/gateway:local
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        - name: NGINX_RESOLVER
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: NGINX_RESOLVER } }
+        - name: UPSTREAM_SUFFIX
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: UPSTREAM_SUFFIX } }
+        - name: TRUSTED_PROXY_CIDR
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: TRUSTED_PROXY_CIDR } }
+        resources:
+          requests: { memory: "32Mi", cpu: "50m" }
+          limits:   { memory: "128Mi", cpu: "500m" }
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          initialDelaySeconds: 5
