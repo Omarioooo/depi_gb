@@ -243,16 +243,6 @@ jobs:
             exit 1
           fi
 
-      - name: Scan image for vulnerabilities (Trivy)
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-
       - name: Smoke test container (Flyway, health, metrics, auth boundary)
         run: |
           set -euo pipefail
@@ -303,6 +293,40 @@ jobs:
       - name: Clean up smoke container
         if: always()
         run: docker rm --force procurement-smoke 2>/dev/null || true
+
+      - name: Scan image for vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          format: table
+          output: trivy-report.txt
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+      - name: Publish Trivy summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f trivy-report.txt ]; then
+            cat trivy-report.txt
+            {
+              echo "### Trivy Container Scan (CRITICAL, HIGH)"
+              echo '```'
+              grep -E '^(Total:|Tests:|procurement-service|app\.jar)' trivy-report.txt || head -n 40 trivy-report.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Trivy scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: procurement-trivy-report
+          path: trivy-report.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push' && (github.ref == 'refs/heads/services' || github.ref == 'refs/heads/main')
