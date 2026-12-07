@@ -30,7 +30,7 @@ spec:
 
     - repoURL: https://github.com/Omarioooo/depi_gb.git
       targetRevision: infra
-      path: deploy/kubernetes/resources/configmaps
+      path: deploy/kubernetes/resources/configs
       directory: { recurse: true }
 
     - repoURL: https://github.com/Omarioooo/depi_gb.git
