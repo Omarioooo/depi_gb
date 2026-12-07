@@ -10,6 +10,9 @@ The `postgres` role:
 - creates one database per service, owned by that service role;
 - verifies that each service role can connect to its own database.
 
+It provisions Product, Inventory, Procurement, Notification, Supplier, and
+Keycloak. The Auth Service is Keycloak-only and has no local database.
+
 The `keycloak` role:
 
 - creates or updates the `inventory-realm` realm;
@@ -97,7 +100,7 @@ resources:
 | `app_client_id` | `inventory-client` | Regular application client (confidential, Direct Access Grants on). |
 | `app_admin_client_id` | `inventory-admin-client` | Admin API client (confidential, service accounts on). |
 | `app_audience` | `inventory-app` | Audience mapper attached to `inventory-client`. |
-| `keycloak_realm_roles` | `staff`, `system_administrator` | Realm roles created by the role. |
+| `keycloak_realm_roles` | `staff`, `manager`, `system_administrator` | Realm roles created by the role. Must match `DefaultRoles.cs`. |
 | `keycloak_admin_client_realm_management_roles` | `view-users`, `manage-users`, `view-realm`, `manage-realm` | `realm-management` roles granted to the admin client. |
 
 The `keycloak` role does **not** generate or rotate the client secrets. It reads
@@ -160,11 +163,23 @@ password used to obtain the provisioning token.
 The roles reference these variables:
 
 - `vault_postgres_admin_password`
-- `vault_auth_db_password`
 - `vault_product_db_password`
 - `vault_inventory_db_password`
+- `vault_procurement_db_password`
+- `vault_notification_db_password`
+- `vault_supplier_db_password`
 - `vault_keycloak_db_password`
 - `vault_keycloak_admin_password`
+
+`vault/database.yml` must contain the PostgreSQL admin password plus the six
+service database passwords before the `postgres` playbook runs. The three newer
+keys (`vault_procurement_db_password`, `vault_notification_db_password`,
+`vault_supplier_db_password`) are required by
+`roles/postgres/defaults/main.yml`; `ansible-vault edit vault/database.yml`
+without the Vault password is a manual step.
+
+The Auth Service is Keycloak-only and has no local database, so there is no
+`vault_auth_db_password`.
 
 Create or edit the files with:
 

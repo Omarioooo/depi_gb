@@ -1,1 +1,3 @@
 ---
+# Intentionally empty: the repository keeps ansible-lint's default rules.
+{}
