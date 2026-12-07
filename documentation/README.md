@@ -100,6 +100,6 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 | Kubernetes manifests and Helm charts | Written; Argo CD syncs the raw manifests |
 | Images | Built by hand and loaded into kind; Argo CD only syncs YAML |
 | CI/CD | Not built. Plan: build and push images to a registry on every push, commit the new image tag into the manifests, let Argo CD roll it out. Jenkins is installed by Helm but has no pipeline |
-| Prometheus and Grafana | Not installed (a `monitoring` namespace exists). The `/metrics` endpoints are ready to scrape |
+| Prometheus and Grafana | Helm deployment, application and cluster dashboards, and alert rules are available. See the [monitoring runbook](../deploy/kubernetes/helm/monitoring/README.md) for installation and verification. |
 | Terraform and AWS (EKS) | Not written. Target layout in [diagrams/cloud-cluster.drawio](diagrams/cloud-cluster.drawio) |
 | Keycloak realm on a fresh cluster | Created by the Ansible `keycloak` role after Keycloak starts |
