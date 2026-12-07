@@ -15,8 +15,8 @@ spec:
     spec:
       containers:
       - name: auth-service
-        image: depi/auth-service:local
-        imagePullPolicy: Never
+        image: mmshalll/depi-gb:auth-service-v1
+        imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
         env:
