@@ -20,6 +20,13 @@ providers:
   kubernetesIngress:
     enabled: true
     ingressClass: traefik
+{% if kubernetes_ingress_status_ip | default("") %}
+    # No cloud load balancer here (kind): report this fixed IP on Ingress status so Argo CD sees them as healthy.
+    publishedService:
+      enabled: false
+    ingressEndpoint:
+      ip: {{ kubernetes_ingress_status_ip }}
+{% endif %}
 
   kubernetesGateway:
     enabled: false

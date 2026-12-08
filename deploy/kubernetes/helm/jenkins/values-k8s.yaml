@@ -30,39 +30,6 @@ controller:
   ingress:
     enabled: false
 
-  # Needed to create the pipeline job below from configuration (git, workflow-aggregator and
-  # configuration-as-code are already in the chart's default plugin list).
-  # shortcut: not version-pinned, pin it once a version is known to work.
-  additionalPlugins:
-    - job-dsl
-
-  JCasC:
-    configScripts:
-      # The job only points Jenkins at a pipeline file in the repo; the steps live in that file.
-      # Until ci/Jenkinsfile exists in the repo, runs of this job fail with "file not found".
-      depi-jobs: |
-        jobs:
-          - script: >
-              pipelineJob('depi-gb-ci') {
-                description('Builds and pushes the service images, then updates the image tags in git')
-                definition {
-                  cpsScm {
-                    scm {
-                      git {
-                        remote { url('https://github.com/Omarioooo/depi_gb.git') }
-                        branches('*/infra')
-                      }
-                    }
-                    scriptPath('ci/Jenkinsfile')
-                    lightweight(true)
-                  }
-                }
-                triggers {
-                  // Polls GitHub every 5 minutes; GitHub cannot call a Jenkins that is not public.
-                  scm('H/5 * * * *')
-                }
-              }
-
 persistence:
   enabled: true
   storageClass: standard

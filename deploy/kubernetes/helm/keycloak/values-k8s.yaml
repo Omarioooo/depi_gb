@@ -1,49 +1,42 @@
-
+# GENERATED FILE - DO NOT EDIT.
+# Source of truth: ansible/inventory/development/group_vars/all.yml
+# Regenerate from ansible/:
+#   ansible-playbook -i inventory/development playbooks/render-kubernetes-config.yml
+---
 fullnameOverride: keycloak
 
-replicaCount: 1
+production: true
 
-image:
-  registry: docker.io
-  repository: keycloak/keycloak
-  tag: "26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0"
-
-keycloak:
+auth:
   adminUser: admin
   existingSecret: keycloak-secret
-  secretKeys:
-    adminPasswordKey: admin-password
+  passwordSecretKey: admin-password
 
-  hostname: http://keycloak.local
-  hostnameStrict: false
-  httpEnabled: true
-  httpsEnabled: false
-  proxyHeaders: xforwarded
-  production: true
-
-database:
-  type: postgres
-  host: postgresql.infra.svc.cluster.local
-  port: "5432"
-  name: keycloak_db
-  username: keycloak_service
-  existingSecret: keycloak-secret
-  secretKeys:
-    passwordKey: database-password
-
-postgres:
-  enabled: false
+proxyHeaders: xforwarded
+httpEnabled: true
 
 service:
   type: ClusterIP
-  httpPort: 8080
-  httpTargetPort: 8080
 
 ingress:
   enabled: false
 
-persistence:
+postgresql:
   enabled: false
+
+externalDatabase:
+  host: postgresql.infra.svc.cluster.local
+  port: 5432
+  user: keycloak_service
+  database: keycloak_db
+  existingSecret: keycloak-secret
+  existingSecretPasswordKey: database-password
+
+extraEnvVars:
+  - name: KC_HOSTNAME
+    value: http://keycloak.local
+  - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
+    value: "true"
 
 resources:
   requests:
