@@ -10,7 +10,7 @@ deployment:
 service:
   spec:
     # The cluster's LoadBalancer implementation is the only external address.
-    type: LoadBalancer
+    type: NodePort
 
 providers:
   kubernetesCRD:
@@ -41,12 +41,14 @@ ports:
   web:
     port: 8000
     exposedPort: 80
+    nodePort: 30080
     expose:
       default: true
 
   websecure:
     port: 8443
     exposedPort: 443
+    nodePort: 30443
     expose:
       default: true
 

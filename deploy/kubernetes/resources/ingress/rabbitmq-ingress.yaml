@@ -13,7 +13,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: rabbitmq.local
+    - host: rabbitmq.localhost
       http:
         paths:
           - path: /

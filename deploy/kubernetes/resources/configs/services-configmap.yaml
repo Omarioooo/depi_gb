@@ -15,7 +15,7 @@ data:
   # Keycloak Service listens on port 80; the container itself listens on 8080.
   KEYCLOAK_BASE_URL: http://keycloak.infra.svc.cluster.local
   KEYCLOAK_REALM: inventory-realm
-  KEYCLOAK_ISSUER: http://localhost:8081/realms/inventory-realm
+  KEYCLOAK_ISSUER: http://keycloak.localhost/realms/inventory-realm
   KEYCLOAK_AUDIENCE: inventory-app
   KEYCLOAK_CLIENT_ID: inventory-client
   KEYCLOAK_ADMIN_CLIENT_ID: inventory-admin-client

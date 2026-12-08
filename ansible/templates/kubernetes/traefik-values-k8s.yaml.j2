@@ -10,7 +10,7 @@ deployment:
 service:
   spec:
     # The cluster's LoadBalancer implementation is the only external address.
-    type: LoadBalancer
+    type: {{ kubernetes_traefik_service_type | default('LoadBalancer') }}
 
 providers:
   kubernetesCRD:
@@ -43,6 +43,9 @@ ports:
   web:
     port: 8000
     exposedPort: 80
+{% if kubernetes_traefik_node_port_http | default('') %}
+    nodePort: {{ kubernetes_traefik_node_port_http }}
+{% endif %}
     expose:
       default: true
 {% if kubernetes_redirect_http_to_https %}
@@ -57,6 +60,9 @@ ports:
   websecure:
     port: 8443
     exposedPort: 443
+{% if kubernetes_traefik_node_port_https | default('') %}
+    nodePort: {{ kubernetes_traefik_node_port_https }}
+{% endif %}
     expose:
       default: true
 
