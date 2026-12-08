@@ -38,13 +38,14 @@ spec:
             command: ["rabbitmq-diagnostics", "-q", "ping"]
           initialDelaySeconds: 20
           periodSeconds: 10
-          timeoutSeconds: 10
+          timeoutSeconds: 30
         livenessProbe:
           exec:
             command: ["rabbitmq-diagnostics", "-q", "ping"]
           initialDelaySeconds: 60
           periodSeconds: 30
-          timeoutSeconds: 10
+          timeoutSeconds: 30
+          failureThreshold: 6
         resources:
           requests:
             cpu: 100m
