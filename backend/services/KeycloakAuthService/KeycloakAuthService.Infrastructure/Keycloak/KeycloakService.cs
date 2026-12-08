@@ -19,6 +19,10 @@ public sealed class KeycloakService : IKeycloakService
     private const string DirectAccessGrantDisabledMessage =
         "Direct access grant is not enabled for the configured Keycloak client.";
 
+    private const string ClientCredentialsMessage =
+        "The authentication service could not authenticate with Keycloak. " +
+        "Its configured client credentials are invalid.";
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IKeycloakAdminTokenProvider _adminTokenProvider;
     private readonly KeycloakOptions _options;
@@ -53,24 +57,21 @@ public sealed class KeycloakService : IKeycloakService
             },
             cancellationToken);
 
-        var rawBody = await response.Content.ReadAsStringAsync(cancellationToken);
-        
-        _logger.LogWarning(
-            "Keycloak token endpoint failed. Status: {StatusCode}. Body: {Body}",
-            (int)response.StatusCode,
-            rawBody
-        );
-        
         if (!response.IsSuccessStatusCode)
         {
             var error = await ReadTokenErrorAsync(response, "password login", cancellationToken);
 
-            if (error == "invalid_grant")
+            if (error?.Error == "invalid_grant")
             {
                 throw new UnauthorizedException("Invalid username or password.");
             }
 
-            if (error is "unauthorized_client" or "invalid_client")
+            if (IsClientAuthenticationFailure(error))
+            {
+                throw new KeycloakException(ClientCredentialsMessage);
+            }
+
+            if (IsDirectAccessGrantDisabled(error))
             {
                 throw new KeycloakException(DirectAccessGrantDisabledMessage);
             }
@@ -99,9 +100,14 @@ public sealed class KeycloakService : IKeycloakService
         {
             var error = await ReadTokenErrorAsync(response, "token refresh", cancellationToken);
 
-            if (error == "invalid_grant")
+            if (error?.Error == "invalid_grant")
             {
                 throw new UnauthorizedException("The refresh token is invalid or has expired.");
+            }
+
+            if (IsClientAuthenticationFailure(error))
+            {
+                throw new KeycloakException(ClientCredentialsMessage);
             }
 
             throw new KeycloakException(UpstreamErrorMessage);
@@ -169,7 +175,12 @@ public sealed class KeycloakService : IKeycloakService
         {
             var error = await ReadTokenErrorAsync(response, "password verification", cancellationToken);
 
-            if (error is "unauthorized_client" or "invalid_client")
+            if (IsClientAuthenticationFailure(error))
+            {
+                throw new KeycloakException(ClientCredentialsMessage);
+            }
+
+            if (IsDirectAccessGrantDisabled(error))
             {
                 throw new KeycloakException(DirectAccessGrantDisabledMessage);
             }
@@ -596,30 +607,63 @@ public sealed class KeycloakService : IKeycloakService
             payload.TokenType);
     }
 
-    private async Task<string?> ReadTokenErrorAsync(
+    private async Task<KeycloakErrorResponse?> ReadTokenErrorAsync(
         HttpResponseMessage response,
         string operation,
         CancellationToken cancellationToken)
     {
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
 
-        _logger.LogWarning(
-            "Keycloak {Operation} failed with {StatusCode}: {Body}",
-            operation,
-            (int)response.StatusCode,
-            body);
+        KeycloakErrorResponse? error = null;
 
         try
         {
-            return JsonSerializer.Deserialize<KeycloakErrorResponse>(
+            error = JsonSerializer.Deserialize<KeycloakErrorResponse>(
                 body,
-                JsonSerializerOptions.Web)?.Error;
+                JsonSerializerOptions.Web);
         }
         catch (JsonException)
         {
-            return null;
+            // Non-JSON bodies are unexpected from the token endpoint.
         }
+
+        // Only the OAuth error fields are logged; a raw body could contain tokens.
+        _logger.LogWarning(
+            "Keycloak {Operation} failed with {StatusCode}: {Error} {Description}",
+            operation,
+            (int)response.StatusCode,
+            error?.Error ?? "unknown_error",
+            error?.ErrorDescription);
+
+        return error;
     }
+
+    /// <summary>
+    /// Keycloak rejects the application's client credentials. Confidential
+    /// clients return <c>invalid_client</c>, or <c>unauthorized_client</c> with
+    /// "Invalid client or Invalid client credentials", when the client secret
+    /// does not match. Bad user credentials use <c>invalid_grant</c>.
+    /// </summary>
+    private static bool IsClientAuthenticationFailure(KeycloakErrorResponse? error)
+    {
+        if (error?.Error == "invalid_client")
+        {
+            return true;
+        }
+
+        return error?.Error == "unauthorized_client"
+               && error.ErrorDescription is not null
+               && error.ErrorDescription.Contains("invalid client", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Keycloak returns <c>unauthorized_client</c> with a description about
+    /// direct access when the password grant is disabled on the client.
+    /// </summary>
+    private static bool IsDirectAccessGrantDisabled(KeycloakErrorResponse? error)
+        => error?.Error == "unauthorized_client"
+           && error.ErrorDescription is not null
+           && error.ErrorDescription.Contains("direct access", StringComparison.OrdinalIgnoreCase);
 
     private async Task EnsureAdminSuccessAsync(
         HttpResponseMessage response,

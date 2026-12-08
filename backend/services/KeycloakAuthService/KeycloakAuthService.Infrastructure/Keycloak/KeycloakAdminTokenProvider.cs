@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using KeycloakAuthService.Application.Common;
@@ -12,6 +13,9 @@ namespace KeycloakAuthService.Infrastructure.Keycloak;
 /// </summary>
 public sealed class KeycloakAdminTokenProvider : IKeycloakAdminTokenProvider
 {
+    private const string AdminCredentialsMessage =
+        "The authentication service could not authenticate with Keycloak " +
+        "using its admin client credentials.";
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly KeycloakOptions _options;
     private readonly ILogger<KeycloakAdminTokenProvider> _logger;
@@ -103,11 +107,22 @@ public sealed class KeycloakAdminTokenProvider : IKeycloakAdminTokenProvider
             if (!response.IsSuccessStatusCode)
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                var error = ParseError(body);
 
+                // Only the OAuth error fields are logged; never the raw body.
                 _logger.LogError(
-                    "Keycloak admin token request failed with status {StatusCode}: {Body}",
+                    "Keycloak admin token request failed with status {StatusCode}: {Error} {Description}",
                     (int)response.StatusCode,
-                    body);
+                    error?.Error ?? "unknown_error",
+                    error?.ErrorDescription);
+
+                // Wrong admin client credentials, as opposed to Keycloak being
+                // unreachable, misconfigured elsewhere, or briefly unavailable.
+                if (response.StatusCode == HttpStatusCode.Unauthorized
+                    || error?.Error is "invalid_client" or "unauthorized_client")
+                {
+                    throw new KeycloakException(AdminCredentialsMessage);
+                }
 
                 throw new KeycloakException(
                     "The authentication service could not contact Keycloak. Please try again later.");
@@ -124,6 +139,20 @@ public sealed class KeycloakAdminTokenProvider : IKeycloakAdminTokenProvider
             }
 
             return payload;
+        }
+    }
+
+    private static KeycloakErrorResponse? ParseError(string body)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<KeycloakErrorResponse>(
+                body,
+                JsonSerializerOptions.Web);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 }

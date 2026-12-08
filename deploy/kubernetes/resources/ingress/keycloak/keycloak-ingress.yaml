@@ -1,0 +1,25 @@
+# Checked-in source of truth; edit this file directly.
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  namespace: infra
+  annotations:
+    # Applied by the Makefile target that owns this component. Argo CD must
+    # not manage Ingress; Prune=false protects the object from a legacy
+    # Application that still has it in its tracked set.
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: keycloak.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port:
+                  number: 80

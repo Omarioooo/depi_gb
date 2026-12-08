@@ -1,10 +1,14 @@
 SHELL := /bin/bash
 .ONESHELL:
 .SHELLFLAGS := -euo pipefail -c
-.DEFAULT_GOAL := check
+.DEFAULT_GOAL := help
 .NOTPARALLEL:
 
 MAKEFLAGS += --no-print-directory
+
+# Do not use `make -n` as a dry run: GNU make executes recipe lines that invoke
+# $(MAKE), so recursive targets would still run. Validate with `make check` and
+# `make check-manifests` instead.
 
 KUBECTL ?= kubectl
 HELM ?= helm
@@ -14,13 +18,19 @@ ANSIBLE_LINT ?= ansible-lint
 PYTHON ?= python3
 
 K8S_DIR ?= deploy/kubernetes
+INGRESS_DIR ?= $(K8S_DIR)/resources/ingress
 SECRETS_DIR ?= $(K8S_DIR)/resources/secrets
 CONFIGS_DIR ?= $(K8S_DIR)/resources/configs
 ARGOCD_APP ?= deploy/argocd/application.yaml
+VERIFY_SCRIPT ?= scripts/verify-deployment.py
 ANSIBLE_DIR ?= ansible
 ANSIBLE_INVENTORY ?= inventory/development/inventory.ini
 KEYCLOAK_URL ?= http://localhost:8080
 VAULT_ARGS ?= --ask-vault-pass
+
+# deploy-all and deploy-platform set this to 1 for their nested targets so the
+# shared preparation runs exactly once. A target invoked on its own runs it too.
+PREPARED ?= 0
 
 REQUIRED_SECRET_MANIFESTS := \
 	$(SECRETS_DIR)/postgresql-secret.yaml \
@@ -29,45 +39,70 @@ REQUIRED_SECRET_MANIFESTS := \
 	$(SECRETS_DIR)/jenkins-admin-secret.yaml \
 	$(SECRETS_DIR)/services-secrets.yaml
 
-REQUIRED_NAMESPACES := argocd infra monitoring services traefik
-
-K8S_SERVICES := \
+# One Deployment per application service; the gateway also serves the frontend.
+BACKEND_SERVICES := \
 	product-service \
 	auth-service \
 	supplier-service \
 	inventory-service \
 	reporting-service \
 	procurement-service \
-	notification-service \
-	gateway
+	notification-service
 
-INFRA_DEPLOYMENTS := \
-	traefik/traefik \
-	argocd/argocd-applicationset-controller \
-	argocd/argocd-repo-server \
-	argocd/argocd-server \
-	argocd/argocd-dex-server \
-	argocd/argocd-redis
+MONITORING_RELEASE ?= depi-monitoring
+MONITORING_NAMESPACE ?= monitoring
 
-INFRA_STATEFULSETS := \
-	infra/postgresql \
-	infra/rabbitmq \
-	infra/keycloak \
-	infra/jenkins \
-	argocd/argocd-application-controller
-
-.PHONY: check check-tools check-helm check-ansible-lint check-kubernetes-source
+.PHONY: help
+.PHONY: check check-tools check-helm check-ansible-syntax check-ansible-lint
+.PHONY: check-kubernetes-source check-manifests
 .PHONY: preflight check-required-paths check-cluster-reachable
-.PHONY: check-cluster check-cluster-secrets check-infra-secrets check-cluster-kubernetes check-secrets
-.PHONY: namespaces secrets-apply secrets-check secrets-verify configs-apply
-.PHONY: traefik argocd postgres postgres-config postgres-provision postgres-provision-with-port-forward postgres-wait
+.PHONY: prep ensure-prep namespaces secrets-apply configs-apply secrets-verify keycloak-secrets-verify
+.PHONY: traefik traefik-wait argocd argocd-wait argocd-application-wait
+.PHONY: postgres postgres-wait postgres-provision postgres-provision-with-port-forward
 .PHONY: rabbitmq rabbitmq-wait keycloak keycloak-wait keycloak-realm keycloak-realm-with-port-forward
-.PHONY: keycloak-secrets-sync keycloak-port-forward keycloak-secrets-verify
-.PHONY: apps-restart-if-present jenkins monitoring monitoring-deps
-.PHONY: infra apps apps-wait apps-sync
-.PHONY: deploy-infra deploy-app deploy-all verify
+.PHONY: jenkins jenkins-wait monitoring monitoring-deps
+.PHONY: require-traefik require-postgres require-rabbitmq require-keycloak require-keycloak-secrets
+.PHONY: apply-backend apply-gateway gateway-wait apply-rabbitmq-ingress apply-keycloak-ingress
+.PHONY: apply-jenkins-ingress apply-services-ingress apply-argocd-app apply-argocd-ingress
+.PHONY: deploy-all deploy-traefik deploy-db deploy-rabbitmq deploy-keycloak
+.PHONY: deploy-platform deploy-backend deploy-frontend deploy-gateway deploy-ingress deploy-monitoring
+.PHONY: deploy-jenkins deploy-argocd
+.PHONY: apps-wait-backend
+.PHONY: verify verify-traefik verify-db verify-rabbitmq verify-keycloak verify-platform verify-monitoring verify-jenkins verify-argocd
 
-check: check-helm check-kubernetes-source
+help:
+	@echo "DEPI GB deployment"
+	@echo ""
+	@echo "Full deployment (common prep, Traefik, database, RabbitMQ, Keycloak, platform):"
+	@echo "  make deploy-all"
+	@echo ""
+	@echo "Independent component targets (safe to run alone, idempotent):"
+	@echo "  make deploy-traefik     Traefik ingress controller"
+	@echo "  make deploy-db          PostgreSQL + Ansible database/user provisioning"
+	@echo "  make deploy-rabbitmq    RabbitMQ + management Ingress"
+	@echo "  make deploy-keycloak    Keycloak + realm/clients + Ingress (needs PostgreSQL)"
+	@echo "  make deploy-platform    Backend, frontend, gateway, Ingress, monitoring"
+	@echo "  make deploy-jenkins     Jenkins + Ingress (never part of deploy-all)"
+	@echo "  make deploy-argocd      Argo CD + Application + Ingress (never part of deploy-all)"
+	@echo ""
+	@echo "Platform sub-targets:"
+	@echo "  make deploy-backend  make deploy-frontend  make deploy-gateway"
+	@echo "  make deploy-ingress  make deploy-monitoring"
+	@echo ""
+	@echo "Verification (read-only):"
+	@echo "  make verify             Everything deploy-all installs"
+	@echo "  make verify-traefik verify-db verify-rabbitmq verify-keycloak verify-platform"
+	@echo "  make verify-jenkins verify-argocd verify-monitoring"
+	@echo ""
+	@echo "Static checks:"
+	@echo "  make check  make check-manifests  make check-ansible-lint"
+	@echo "  make preflight  make prep"
+
+# ---------------------------------------------------------------------------
+# Static checks and preflight
+# ---------------------------------------------------------------------------
+
+check: check-helm check-kubernetes-source check-ansible-syntax
 
 check-tools:
 	@set -euo pipefail
@@ -75,7 +110,6 @@ check-tools:
 	helm_command="$(HELM)"
 	ansible_playbook="$(ANSIBLE_PLAYBOOK)"
 	ansible_galaxy="$(ANSIBLE_GALAXY)"
-	ansible_lint="$(ANSIBLE_LINT)"
 	python_command="$(PYTHON)"
 
 	check_tool() {
@@ -91,7 +125,6 @@ check-tools:
 	check_tool "$$helm_command" helm
 	check_tool "$$ansible_playbook" ansible-playbook
 	check_tool "$$ansible_galaxy" ansible-galaxy
-	check_tool "$$ansible_lint" ansible-lint
 	check_tool python3 python3
 	check_tool "$$python_command" python3
 	check_tool find find
@@ -104,7 +137,7 @@ check-tools:
 
 check-helm:
 	@set -euo pipefail
-	charts=(traefik argocd postgresql rabbitmq keycloak jenkins)
+	charts=(traefik argocd postgresql rabbitmq keycloak jenkins monitoring)
 	for chart in "$${charts[@]}"; do
 		if [ "$$chart" = argocd ]; then values="values.yaml"; else values="values-k8s.yaml"; fi
 		$(HELM) lint "$(K8S_DIR)/helm/$$chart" -f "$(K8S_DIR)/helm/$$chart/$$values"
@@ -115,7 +148,19 @@ check-helm:
 	$(HELM) template rabbitmq "$(K8S_DIR)/helm/rabbitmq" -n infra -f "$(K8S_DIR)/helm/rabbitmq/values-k8s.yaml" >/dev/null
 	$(HELM) template keycloak "$(K8S_DIR)/helm/keycloak" -n infra -f "$(K8S_DIR)/helm/keycloak/values-k8s.yaml" >/dev/null
 	$(HELM) template jenkins "$(K8S_DIR)/helm/jenkins" -n infra -f "$(K8S_DIR)/helm/jenkins/values-k8s.yaml" >/dev/null
+	$(HELM) template depi-monitoring "$(K8S_DIR)/helm/monitoring" -n monitoring -f "$(K8S_DIR)/helm/monitoring/values-k8s.yaml" >/dev/null
 
+check-ansible-syntax:
+	@cd "$(ANSIBLE_DIR)"
+	@if [ -z "$${ANSIBLE_VAULT_PASSWORD_FILE:-}" ]; then \
+		echo "Skipping Ansible syntax check: set ANSIBLE_VAULT_PASSWORD_FILE to decrypt ansible/vault."; \
+		exit 0; \
+	fi
+	$(ANSIBLE_PLAYBOOK) -i "$(ANSIBLE_INVENTORY)" --syntax-check \
+		playbooks/postgres.yml playbooks/keycloak.yml
+
+# Optional: the repository keeps ansible-lint's default rules, and a few existing
+# role findings remain. Run it explicitly instead of blocking every deployment.
 check-ansible-lint:
 	@cd "$(ANSIBLE_DIR)"
 	$(ANSIBLE_LINT) roles inventory
@@ -123,11 +168,30 @@ check-ansible-lint:
 check-kubernetes-source:
 	$(PYTHON) scripts/check-kubernetes-source.py "$(K8S_DIR)" "$(ARGOCD_APP)"
 
-preflight:
-	$(MAKE) check-tools
-	$(MAKE) check-required-paths
-	$(MAKE) check
-	$(MAKE) check-cluster-reachable
+# Client-side manifest validation. Needs kubectl but no reachable cluster.
+check-manifests:
+	@set -euo pipefail
+	validate_dir() {
+		directory="$$1"
+		while IFS= read -r -d '' file; do
+			case "$$file" in *.example.yaml|*.example.yml) continue ;; esac
+			$(KUBECTL) apply --dry-run=client -f "$$file" >/dev/null
+		done < <(
+			find "$$directory" -type f \( -name '*.yaml' -o -name '*.yml' \) \
+				! -name '*.example.yaml' ! -name '*.example.yml' -print0
+		)
+	}
+	validate_dir "$(K8S_DIR)/k8s/services"
+	validate_dir "$(K8S_DIR)/k8s/gateway"
+	validate_dir "$(K8S_DIR)/resources/namespaces"
+	validate_dir "$(CONFIGS_DIR)"
+	validate_dir "$(INGRESS_DIR)"
+	$(KUBECTL) apply --dry-run=client -f "$(ARGOCD_APP)" >/dev/null
+	@echo "All manifests pass client-side validation."
+
+check-cluster-reachable:
+	@$(KUBECTL) cluster-info >/dev/null
+	@echo "Kubernetes cluster is reachable."
 
 check-required-paths:
 	@set -euo pipefail
@@ -136,7 +200,6 @@ check-required-paths:
 	need_dir() { [ -d "$$1" ] || fail "required directory missing: $$1"; }
 
 	k8s="$(K8S_DIR)"
-	need_dir "$$k8s/k8s"
 	need_dir "$$k8s/k8s/gateway"
 	need_dir "$$k8s/k8s/services"
 	need_dir "$$k8s/helm/traefik"
@@ -157,11 +220,19 @@ check-required-paths:
 	need_dir "$$k8s/helm/argocd"
 	need_file "$$k8s/helm/argocd/Chart.yaml"
 	need_file "$$k8s/helm/argocd/values.yaml"
+	need_dir "$$k8s/helm/monitoring"
+	need_file "$$k8s/helm/monitoring/Chart.yaml"
+	need_file "$$k8s/helm/monitoring/values-k8s.yaml"
 	need_dir "$$k8s/resources/namespaces"
 	need_dir "$(SECRETS_DIR)"
 	need_dir "$(CONFIGS_DIR)"
-	need_dir "$$k8s/resources/ingress"
+	need_dir "$(INGRESS_DIR)/services"
+	need_dir "$(INGRESS_DIR)/keycloak"
+	need_dir "$(INGRESS_DIR)/rabbitmq"
+	need_dir "$(INGRESS_DIR)/jenkins"
+	need_dir "$(INGRESS_DIR)/argocd"
 	need_file "$(ARGOCD_APP)"
+	need_file "$(VERIFY_SCRIPT)"
 
 	for file in $(REQUIRED_SECRET_MANIFESTS); do
 		need_file "$$file"
@@ -184,50 +255,26 @@ check-required-paths:
 		*) need_file "$$ansible_dir/$$inventory" ;;
 	esac
 
-check-cluster-reachable:
-	@$(KUBECTL) cluster-info >/dev/null
-	@echo "Kubernetes cluster is reachable."
+preflight:
+	@$(MAKE) check-tools
+	@$(MAKE) check-required-paths
+	@$(MAKE) check
+	@$(MAKE) check-cluster-reachable
 
-check-cluster: check-cluster-kubernetes check-cluster-secrets
+# ---------------------------------------------------------------------------
+# Shared Kubernetes preparation (namespaces, Secrets, ConfigMaps)
+# ---------------------------------------------------------------------------
 
-check-cluster-kubernetes:
-	@set -euo pipefail
-	k8s="$(K8S_DIR)"
+prep: preflight namespaces secrets-apply configs-apply secrets-verify
+	@echo "Common Kubernetes preparation complete."
 
-	apply_real_yaml_dir_dry_run() {
-		directory="$$1"
-		while IFS= read -r -d '' file; do
-			case "$$file" in *.example.yaml|*.example.yml) continue ;; esac
-			$(KUBECTL) apply --dry-run=server -f "$$file"
-		done < <(
-			find "$$directory" -type f \( -name '*.yaml' -o -name '*.yml' \) \
-				! -name '*.example.yaml' ! -name '*.example.yml' -print0
-		)
-	}
-
-	apply_real_yaml_dir_dry_run "$$k8s/k8s/gateway"
-	apply_real_yaml_dir_dry_run "$$k8s/k8s/services"
-	apply_real_yaml_dir_dry_run "$$k8s/resources/namespaces"
-	apply_real_yaml_dir_dry_run "$(CONFIGS_DIR)"
-	apply_real_yaml_dir_dry_run "$$k8s/resources/ingress"
-	$(KUBECTL) apply --dry-run=server -f "$(ARGOCD_APP)"
-
-check-cluster-secrets check-secrets:
-	@KUBECTL="$(KUBECTL)" bash scripts/check-kubernetes-secrets.sh full
-
-check-infra-secrets:
-	@KUBECTL="$(KUBECTL)" bash scripts/check-kubernetes-secrets.sh infra
-
-keycloak-secrets-verify:
-	@set -euo pipefail
-	for key in KEYCLOAK_CLIENT_SECRET KEYCLOAK_ADMIN_CLIENT_SECRET; do
-		if ! $(KUBECTL) -n services get secret services-secrets \
-			-o "jsonpath={.data.$$key}" | grep -q .; then
-			echo "missing or empty key: services/services-secrets.$$key" >&2
-			exit 1
-		fi
-	done
-	echo "Keycloak generated client-secret keys are present; no secret values shown."
+ensure-prep:
+	@if [ "$(PREPARED)" != "1" ]; then \
+		echo "Running shared preparation (namespaces, Secrets, ConfigMaps)..."; \
+		$(MAKE) prep; \
+	else \
+		echo "Shared preparation already completed by the invoking target."; \
+	fi
 
 namespaces:
 	@set -euo pipefail
@@ -282,8 +329,6 @@ configs-apply:
 		exit 1
 	fi
 
-
-
 secrets-verify:
 	@set -euo pipefail
 	require_secret_keys() {
@@ -316,29 +361,43 @@ secrets-verify:
 		NOTIFICATION_DB_PASSWORD \
 		SUPPLIER_DB_PASSWORD \
 		RABBITMQ_USER \
-		RABBITMQ_PASSWORD \
-		KEYCLOAK_CLIENT_SECRET \
-		KEYCLOAK_ADMIN_CLIENT_SECRET
+		RABBITMQ_PASSWORD
 
 	echo "Required Secrets and keys verified; no secret values shown."
 
+keycloak-secrets-verify:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" keycloak-secrets
 
-secrets-check: check-cluster-secrets
+# ---------------------------------------------------------------------------
+# Helm releases (single source of truth for infrastructure)
+# ---------------------------------------------------------------------------
 
 traefik:
 	@$(HELM) upgrade --install traefik "$(K8S_DIR)/helm/traefik" \
-		-n traefik -f "$(K8S_DIR)/helm/traefik/values-k8s.yaml" --wait
+		-n traefik -f "$(K8S_DIR)/helm/traefik/values-k8s.yaml" --wait --timeout 5m
+
+traefik-wait:
+	@$(KUBECTL) -n traefik rollout status deployment/traefik --timeout=5m
 
 argocd:
 	@$(HELM) upgrade --install argocd "$(K8S_DIR)/helm/argocd" \
-		-n argocd -f "$(K8S_DIR)/helm/argocd/values.yaml" --wait
+		-n argocd -f "$(K8S_DIR)/helm/argocd/values.yaml" --wait --timeout 10m
+
+argocd-wait:
+	@$(KUBECTL) -n argocd rollout status deployment/argocd-server --timeout=10m
+	@$(KUBECTL) -n argocd rollout status statefulset/argocd-application-controller --timeout=10m
+
+argocd-application-wait:
+	@if ! $(KUBECTL) -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced \
+		application/depi-gb --timeout=10m; then
+		echo "Argo CD Application depi-gb did not reach Synced." >&2
+		echo "Argo CD reads the pushed 'infra' branch; commit and push these manifests first." >&2
+		exit 1
+	fi
 
 postgres:
 	@$(HELM) upgrade --install postgresql "$(K8S_DIR)/helm/postgresql" \
-		-n infra -f "$(K8S_DIR)/helm/postgresql/values-k8s.yaml" --wait
-
-postgres-config:
-	@$(KUBECTL) apply -f "$(K8S_DIR)/resources/configs/infra-configmap.yaml"
+		-n infra -f "$(K8S_DIR)/helm/postgresql/values-k8s.yaml" --wait --timeout 10m
 
 postgres-wait:
 	@set -euo pipefail
@@ -356,7 +415,6 @@ postgres-wait:
 
 # PostgreSQL provisioning is exclusively performed by this existing Ansible playbook.
 postgres-provision:
-	@set -euo pipefail
 	@cd "$(ANSIBLE_DIR)"
 	$(ANSIBLE_PLAYBOOK) -i "$(ANSIBLE_INVENTORY)" playbooks/postgres.yml $(VAULT_ARGS)
 
@@ -413,7 +471,7 @@ postgres-provision-with-port-forward:
 
 rabbitmq:
 	@$(HELM) upgrade --install rabbitmq "$(K8S_DIR)/helm/rabbitmq" \
-		-n infra -f "$(K8S_DIR)/helm/rabbitmq/values-k8s.yaml" --wait
+		-n infra -f "$(K8S_DIR)/helm/rabbitmq/values-k8s.yaml" --wait --timeout 10m
 
 rabbitmq-wait:
 	@set -euo pipefail
@@ -424,7 +482,7 @@ rabbitmq-wait:
 
 keycloak:
 	@$(HELM) upgrade --install keycloak "$(K8S_DIR)/helm/keycloak" \
-		-n infra -f "$(K8S_DIR)/helm/keycloak/values-k8s.yaml" --wait
+		-n infra -f "$(K8S_DIR)/helm/keycloak/values-k8s.yaml" --wait --timeout 10m
 
 keycloak-wait:
 	@set -euo pipefail
@@ -442,7 +500,6 @@ keycloak-wait:
 	echo "Keycloak pod and service are ready."
 
 keycloak-realm:
-	@set -euo pipefail
 	@cd "$(ANSIBLE_DIR)"
 	$(ANSIBLE_PLAYBOOK) -i "$(ANSIBLE_INVENTORY)" playbooks/keycloak.yml $(VAULT_ARGS) \
 		-e keycloak_url="$(KEYCLOAK_URL)" \
@@ -502,19 +559,6 @@ keycloak-realm-with-port-forward:
 		KEYCLOAK_URL="http://localhost:8080" \
 		VAULT_ARGS="$(VAULT_ARGS)"
 
-keycloak-secrets-sync:
-	@$(MAKE) keycloak-realm-with-port-forward VAULT_ARGS="$(VAULT_ARGS)"
-
-keycloak-port-forward:
-	@$(KUBECTL) -n infra port-forward svc/keycloak 8080:80
-
-apps-restart-if-present:
-	@set -euo pipefail
-	if $(KUBECTL) -n services get deployment auth-service >/dev/null 2>&1; then
-		$(KUBECTL) -n services rollout restart deployment/auth-service
-		$(KUBECTL) -n services rollout status deployment/auth-service --timeout=5m
-	fi
-
 jenkins:
 	@set -euo pipefail
 	if ! $(KUBECTL) -n infra get secret jenkins-admin-secret >/dev/null 2>&1; then
@@ -522,140 +566,192 @@ jenkins:
 		exit 1
 	fi
 	$(HELM) upgrade --install jenkins "$(K8S_DIR)/helm/jenkins" \
-		-n infra -f "$(K8S_DIR)/helm/jenkins/values-k8s.yaml" --wait
+		-n infra -f "$(K8S_DIR)/helm/jenkins/values-k8s.yaml" --wait --timeout 10m
+
+jenkins-wait:
+	@$(KUBECTL) -n infra rollout status statefulset/jenkins --timeout=10m
 
 monitoring-deps:
 	@$(HELM) dependency build "$(K8S_DIR)/helm/monitoring"
 
 monitoring: monitoring-deps
-	@$(HELM) upgrade --install depi-monitoring "$(K8S_DIR)/helm/monitoring" \
-		-n monitoring -f "$(K8S_DIR)/helm/monitoring/values-k8s.yaml" --wait --timeout 10m
+	@$(HELM) upgrade --install "$(MONITORING_RELEASE)" "$(K8S_DIR)/helm/monitoring" \
+		-n "$(MONITORING_NAMESPACE)" -f "$(K8S_DIR)/helm/monitoring/values-k8s.yaml" \
+		--wait --timeout 10m
 
-infra:
-	@$(MAKE) deploy-infra
+# ---------------------------------------------------------------------------
+# Dependency guards for independent targets
+# ---------------------------------------------------------------------------
 
-apps: namespaces
+# Read-only dependency guards. Each uses the verification script, which only
+# reads cluster state and never changes it. A missing dependency fails the
+# target with a non-zero exit instead of deploying against it.
+require-traefik:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" traefik
+
+require-postgres:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" db
+
+require-rabbitmq:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" rabbitmq-ready
+
+require-keycloak:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" keycloak-ready
+
+# Fails when Keycloak is up but its generated client secrets were never synced.
+require-keycloak-secrets:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" keycloak-secrets
+
+# ---------------------------------------------------------------------------
+# Leaf apply/wait targets (no recursive make, so they are safe to inspect)
+# ---------------------------------------------------------------------------
+
+apply-backend:
+	@$(KUBECTL) apply -R -f "$(K8S_DIR)/k8s/services"
+
+apply-gateway:
+	@$(KUBECTL) apply -f "$(K8S_DIR)/k8s/gateway"
+
+gateway-wait:
+	@$(KUBECTL) -n services rollout status deployment/gateway --timeout=5m
+
+apply-rabbitmq-ingress:
+	@$(KUBECTL) apply -f "$(INGRESS_DIR)/rabbitmq"
+
+apply-keycloak-ingress:
+	@$(KUBECTL) apply -f "$(INGRESS_DIR)/keycloak"
+
+apply-jenkins-ingress:
+	@$(KUBECTL) apply -f "$(INGRESS_DIR)/jenkins"
+
+apply-services-ingress:
+	@$(KUBECTL) apply -f "$(INGRESS_DIR)/services"
+
+apply-argocd-app:
 	@$(KUBECTL) apply -f "$(ARGOCD_APP)"
 
-apps-wait:
-	@set -euo pipefail
+apply-argocd-ingress:
+	@$(KUBECTL) apply -f "$(INGRESS_DIR)/argocd"
 
-	wait_resource() {
-		kind="$$1"
-		namespace="$$2"
-		name="$$3"
-		timeout="$${4:-5m}"
-		resource="$$kind/$$name"
-		wait_seconds=300
-		end=$$((SECONDS + wait_seconds))
+# ---------------------------------------------------------------------------
+# Component deployment targets
+# ---------------------------------------------------------------------------
 
-		while ! $(KUBECTL) -n "$$namespace" get "$$kind" "$$name" >/dev/null 2>&1; do
-			if [ "$$SECONDS" -ge "$$end" ]; then
-				echo "resource was not created within 5 minutes: $$namespace/$$resource" >&2
-				return 1
-			fi
-			sleep 2
-		done
+deploy-traefik: ensure-prep
+	@$(MAKE) traefik
+	@$(MAKE) traefik-wait
+	@$(MAKE) verify-traefik
 
-		$(KUBECTL) -n "$$namespace" rollout status "$$resource" --timeout="$$timeout"
-	}
+deploy-db: ensure-prep
+	@$(MAKE) postgres
+	@$(MAKE) postgres-wait
+	@$(MAKE) postgres-provision-with-port-forward VAULT_ARGS="$(VAULT_ARGS)"
+	@$(MAKE) verify-db
 
-	for service in $(K8S_SERVICES); do
-		wait_resource deployment services "$$service"
-	done
+deploy-rabbitmq: ensure-prep require-traefik
+	@$(MAKE) rabbitmq
+	@$(MAKE) rabbitmq-wait
+	@$(MAKE) apply-rabbitmq-ingress
+	@$(MAKE) verify-rabbitmq
 
-	for item in $(INFRA_DEPLOYMENTS); do
-		namespace="$${item%%/*}"
-		name="$${item#*/}"
-		wait_resource deployment "$$namespace" "$$name"
-	done
+deploy-keycloak: ensure-prep require-traefik require-postgres
+	@$(MAKE) keycloak
+	@$(MAKE) keycloak-wait
+	@$(MAKE) keycloak-realm-with-port-forward VAULT_ARGS="$(VAULT_ARGS)"
+	@$(MAKE) keycloak-secrets-verify
+	@$(MAKE) apply-keycloak-ingress
+	@$(MAKE) verify-keycloak
 
-	for item in $(INFRA_STATEFULSETS); do
-		namespace="$${item%%/*}"
-		name="$${item#*/}"
-		wait_resource statefulset "$$namespace" "$$name"
-	done
+deploy-platform: ensure-prep require-traefik require-postgres require-rabbitmq require-keycloak require-keycloak-secrets
+	@$(MAKE) deploy-backend PREPARED=1
+	@$(MAKE) deploy-gateway PREPARED=1
+	@$(MAKE) deploy-frontend PREPARED=1
+	@$(MAKE) deploy-ingress PREPARED=1
+	@$(MAKE) deploy-monitoring PREPARED=1
+	@$(MAKE) verify-platform
 
-	echo "All required Deployments and StatefulSets are ready."
+deploy-backend: ensure-prep
+	@$(MAKE) apply-backend
+	@$(MAKE) apps-wait-backend
 
-apps-sync:
-	@set -euo pipefail
-	if command -v argocd >/dev/null; then
-		argocd app sync depi-gb
-		argocd app wait depi-gb --health --sync
-	else
-		echo "argocd CLI not installed; automated GitOps sync remains available, no direct sync performed." >&2
-		exit 1
-	fi
+deploy-gateway: ensure-prep
+	@$(MAKE) apply-gateway
+	@$(MAKE) gateway-wait
 
-deploy-infra:
-	$(MAKE) preflight
-	$(MAKE) namespaces
-	$(MAKE) secrets-apply
-	$(MAKE) configs-apply
-	$(MAKE) secrets-verify
-	$(MAKE) traefik
-	$(MAKE) postgres
-	$(MAKE) postgres-wait
-	$(MAKE) postgres-provision-with-port-forward VAULT_ARGS="$(VAULT_ARGS)"
-	$(MAKE) rabbitmq
-	$(MAKE) rabbitmq-wait
-	$(MAKE) keycloak
-	$(MAKE) keycloak-wait
-	$(MAKE) keycloak-realm-with-port-forward VAULT_ARGS="$(VAULT_ARGS)"
-	$(MAKE) keycloak-secrets-verify
-	$(MAKE) jenkins
-	$(MAKE) argocd
-	$(MAKE) monitoring
+# The dashboard ships inside the gateway image (gateway/Dockerfile builds from
+# frontend/). There is no separate frontend Deployment to create.
+deploy-frontend:
+	@echo "Frontend: bundled into the gateway image; the gateway rollout is the frontend deployment."
 
-deploy-app:
-	$(MAKE) apps
-	$(MAKE) check-cluster-secrets
-	$(MAKE) apps-wait
-	$(MAKE) apps-restart-if-present
+deploy-ingress: ensure-prep require-traefik
+	@$(MAKE) apply-services-ingress
 
+deploy-monitoring: ensure-prep
+	@$(MAKE) monitoring
+	@$(MAKE) verify-monitoring
+
+deploy-jenkins: ensure-prep require-traefik
+	@$(MAKE) jenkins
+	@$(MAKE) jenkins-wait
+	@$(MAKE) apply-jenkins-ingress
+	@$(MAKE) verify-jenkins
+
+deploy-argocd: ensure-prep require-traefik
+	@$(MAKE) argocd
+	@$(MAKE) argocd-wait
+	@$(MAKE) apply-argocd-app
+	@$(MAKE) argocd-application-wait
+	@$(MAKE) apply-argocd-ingress
+	@$(MAKE) verify-argocd
+
+# ---------------------------------------------------------------------------
+# Top-level deployment order
+# ---------------------------------------------------------------------------
+
+# Deploys only what the application needs: preparation, ingress controller,
+# database, RabbitMQ, Keycloak, then the platform (backend, gateway, frontend,
+# Ingress, monitoring). Jenkins and Argo CD are intentionally excluded.
 deploy-all:
-	$(MAKE) deploy-infra VAULT_ARGS="$(VAULT_ARGS)"
-	$(MAKE) deploy-app
-	$(MAKE) verify
+	@$(MAKE) prep
+	@$(MAKE) deploy-traefik PREPARED=1
+	@$(MAKE) deploy-db PREPARED=1 VAULT_ARGS="$(VAULT_ARGS)"
+	@$(MAKE) deploy-rabbitmq PREPARED=1
+	@$(MAKE) deploy-keycloak PREPARED=1 VAULT_ARGS="$(VAULT_ARGS)"
+	@$(MAKE) deploy-platform PREPARED=1
+	@$(MAKE) verify
 
-verify:
+apps-wait-backend:
 	@set -euo pipefail
-	$(MAKE) check-kubernetes-source
-	$(MAKE) check-cluster-kubernetes
-	$(KUBECTL) wait --for=condition=Ready nodes --all --timeout=5m
-
-	for namespace in $(REQUIRED_NAMESPACES); do
-		$(KUBECTL) get namespace "$$namespace" >/dev/null
-		echo "Namespace ready: $$namespace"
+	for service in $(BACKEND_SERVICES); do
+		$(KUBECTL) -n services rollout status deployment/"$$service" --timeout=5m
 	done
 
-	$(MAKE) secrets-verify
-	$(MAKE) check-cluster-secrets
-	$(KUBECTL) get sc standard
+# ---------------------------------------------------------------------------
+# Verification (read-only)
+# ---------------------------------------------------------------------------
 
-	$(MAKE) postgres-wait
-	$(MAKE) rabbitmq-wait
-	$(MAKE) keycloak-wait
-	$(MAKE) keycloak-secrets-verify
+verify: verify-traefik verify-db verify-rabbitmq verify-keycloak verify-platform
 
-	$(KUBECTL) -n traefik rollout status deployment/traefik --timeout=5m
-	$(KUBECTL) -n traefik get service traefik
-	$(MAKE) apps-wait
+verify-traefik:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" traefik
 
-	$(KUBECTL) -n services exec deployment/gateway -- \
-		wget -qO- http://127.0.0.1:8080/health >/dev/null
-	echo "Gateway health endpoint is healthy."
+verify-db:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" db
 
-	$(KUBECTL) -n services get ingress gateway
-	$(KUBECTL) -n infra get ingress keycloak
-	$(KUBECTL) -n infra get ingress rabbitmq
-	$(KUBECTL) -n infra get ingress jenkins
-	$(KUBECTL) -n argocd get ingress argocd
+verify-rabbitmq:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" rabbitmq
 
-	$(KUBECTL) -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced \
-		application/depi-gb --timeout=5m
-	$(KUBECTL) -n argocd wait --for=jsonpath='{.status.health.status}'=Healthy \
-		application/depi-gb --timeout=5m
+verify-keycloak:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" keycloak
 
-	echo "All required checks passed; deployment is fully operational."
+verify-platform:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" platform
+
+verify-monitoring:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" monitoring
+
+verify-jenkins:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" jenkins
+
+verify-argocd:
+	@$(PYTHON) "$(VERIFY_SCRIPT)" argocd

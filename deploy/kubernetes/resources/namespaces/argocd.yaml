@@ -3,4 +3,6 @@ kind: Namespace
 metadata:
   name: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    # Owned by `make prep`, never by Argo CD. Prune=false keeps a legacy Argo CD
+    # Application from deleting the namespace (and everything inside it).
+    argocd.argoproj.io/sync-options: Prune=false
