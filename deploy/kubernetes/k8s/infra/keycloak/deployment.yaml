@@ -43,7 +43,7 @@ spec:
               name: keycloak-secret
               key: database-password
         # Public URL users see; internal callers use keycloak.infra.svc.cluster.local, so discovery must follow the request host.
-                - name: KC_HOSTNAME
+        - name: KC_HOSTNAME
           value: http://keycloak.localhost
         - name: KC_HOSTNAME_STRICT
           value: "false"
