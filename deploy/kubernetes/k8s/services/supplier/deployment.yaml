@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supplier-service
+  namespace: services
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: supplier-service
+  template:
+    metadata:
+      labels:
+        app: supplier-service
+    spec:
+      containers:
+      - name: supplier-service
+        image: mmshalll/depi-gb:supplier-service-c1332a6
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+        env:
+        # Must come before the connection string: $(SUPPLIER_DB_PASSWORD) only
+        # expands variables declared earlier.
+        - name: SUPPLIER_DB_PASSWORD
+          valueFrom: { secretKeyRef: { name: services-secrets, key: SUPPLIER_DB_PASSWORD } }
+        - name: ConnectionStrings__Suppliers
+          value: "Host=postgresql.infra.svc.cluster.local;Database=supplier_db;Username=supplier_service;Password=$(SUPPLIER_DB_PASSWORD)"
+        - name: Keycloak__BaseUrl
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_BASE_URL } }
+        - name: Keycloak__Realm
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_REALM } }
+        - name: Keycloak__Audience
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_AUDIENCE } }
+        - name: Keycloak__Issuer
+          valueFrom: { configMapKeyRef: { name: services-configmap, key: KEYCLOAK_ISSUER } }
+        resources:
+          requests: { memory: "128Mi", cpu: "100m" }
+          limits:   { memory: "256Mi", cpu: "500m" }
+        readinessProbe:
+          httpGet: { path: /health, port: 8080 }
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          initialDelaySeconds: 20

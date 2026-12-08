@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: MIT
+# Assisted by goose using model glm-5-3
+---
+- name: Test creating, modifying, and removing kernels
+  hosts: all
+  tags:
+    - tests::reboot
+  vars:
+    bootloader_reboot_ok: true
+  tasks:
+    - name: Skip on s390x architecture
+      include_tasks: tasks/skip_on_s390x.yml
+
+    - name: Skip on SUSE, where boot entries come from the installed kernels
+      meta: end_host
+      when: ansible_facts['os_family'] == 'Suse'
+
+    - name: Run in a block to clean up afterwards
+      block:
+        - name: Get bootloader_facts
+          vars:
+            bootloader_gather_facts: true
+          include_tasks: tasks/run_role_with_clear_facts.yml
+
+        - name: Skip test on ostree systems
+          meta: end_host
+          when: __bootloader_is_ostree
+
+      # Images in CI might have a grub timeout set to a different other than the
+      # default 5 value.
+      # In this case, the above invocation require handlers to be flushed.
+        - name: Flush handlers
+          meta: flush_handlers
+
+        - name: Set fact with the default kernel to use for clones
+          set_fact:
+            __default_kernel: "{{ bootloader_facts | rejectattr('initrd', 'undefined') | selectattr('default') | first }}"
+
+        - name: Clone kernel to Clone1
+          vars:
+            __bootloader_kernel_source: "{{ __default_kernel }}"
+            __bootloader_clone_num: 1
+            __bootloader_copy_default: true
+            __bootloader_make_default: true
+          include_tasks: tasks/clone_kernel.yml
+
+        - name: Clone again to check idempotency
+          vars:
+            __bootloader_kernel_source: "{{ __default_kernel }}"
+            __bootloader_clone_num: 1
+            __bootloader_copy_default: true
+            __bootloader_make_default: true
+          include_tasks: tasks/clone_kernel.yml
+
+        - name: Verify settings for Clone1
+          vars:
+            default_args: "{{ __default_kernel.args }}"
+            cloned_kernel: "{{ bootloader_facts | selectattr('title', 'defined') | selectattr('title', 'search', 'Clone1') | first }}"
+            cloned_kernel_args: "{{ cloned_kernel.args }}"
+          assert:
+            that:
+              - cloned_kernel_args == default_args ~ ' test=kernel'
+              - cloned_kernel.default | bool
+
+        - name: Clone kernel to Clone2
+          vars:
+            __bootloader_kernel_source: "{{ __default_kernel }}"
+            __bootloader_clone_num: 2
+            __bootloader_copy_default: false
+          include_tasks: tasks/clone_kernel.yml
+
+        - name: Verify settings for Clone2
+          vars:
+            default_args: "{{ __default_kernel.args }}"
+            cloned_kernel: "{{ bootloader_facts | selectattr('title', 'defined') | selectattr('title', 'search', 'Clone2') | first }}"
+            cloned_kernel_args: "{{ cloned_kernel.args }}"
+          assert:
+            that:
+              - cloned_kernel_args == 'test=kernel'
+              - not cloned_kernel.default
+
+        - name: Get error when trying to set two default kernels
+          block:
+            - name: Try to configure two default kernels
+              vars:
+                bootloader_settings:
+                  - kernel:
+                      path: "{{ __default_kernel.kernel }}_clone1"
+                    default: true
+                  - kernel:
+                      path: "{{ __default_kernel.kernel }}_clone2"
+                    default: true
+              include_tasks: tasks/run_role_with_clear_facts.yml
+
+            - name: Unreachable task
+              fail:
+                msg: The above task must fail
+          rescue:
+            - name: Assert that the role failed with multiple default kernels set
+              assert:
+                that: "'Only one kernel can be set as default' in ansible_failed_result.msg"
+
+        - name: Remove Clone1 kernel with 3 kernel keys
+          vars:
+            bootloader_gather_facts: true
+            bootloader_settings:
+              - kernel:
+                  path: "{{ __default_kernel.kernel }}_clone1"
+                  initrd: "{{ __default_kernel.initrd | regex_replace(' .*$', '') }}_clone1"
+                  title: Clone1
+                options:
+                  - name: console
+                    value: tty0
+                    state: present
+                  - copy_default: true
+                state: absent
+          include_tasks: tasks/run_role_with_clear_facts.yml
+
+        - name: Remove Clone2 kernel with kernel path
+          vars:
+            bootloader_gather_facts: true
+            bootloader_settings:
+              - kernel:
+                  path: "{{ __default_kernel.kernel }}_clone2"
+                state: absent
+          include_tasks: tasks/run_role_with_clear_facts.yml
+
+        - name: Verify that kernel is removed {{ item }}
+          assert:
+            that: >-
+              bootloader_facts | selectattr('title', 'defined') |
+              selectattr('title', 'search', '{{ item }}') |
+              list | length == 0
+          loop:
+            - Clone1
+            - Clone2
+      always:
+      # grubby might select the debug kernel to be default and won't boot
+        - name: Restore the original default kernel
+          command: grubby --set-default={{ __default_kernel.kernel }}
+          changed_when: true
+          when:
+            - __default_kernel is defined
+            - __default_kernel.kernel is defined
+          failed_when: false
+          tags: tests::cleanup
+
+        - name: Remove cloned kernels
+        # use the title to match the kernel: on platforms where grubby
+        # reports the extra /boot prefix it cannot match the kernel path
+          command: >-
+            grubby --remove-kernel=TITLE=Clone{{ item }}
+          loop:
+            - 1
+            - 2
+          changed_when: true
+          failed_when: false
+          tags: tests::cleanup

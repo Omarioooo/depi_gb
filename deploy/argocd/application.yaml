@@ -1,0 +1,51 @@
+# Argo CD keeps the cluster matching the raw application manifests in Git.
+#
+# Helm releases (Traefik, Argo CD, PostgreSQL, RabbitMQ, Keycloak, Jenkins) are
+# installed separately from deploy/kubernetes/helm/. Argo CD does not own Helm
+# release state.
+#
+# Apply this Application once, after the argocd namespace and the Argo CD Helm
+# release exist:
+#   kubectl apply -f deploy/argocd/application.yaml
+#
+# Real Secret payloads are not in Git and are deliberately not a sync source.
+# Create the four component Secrets and services-secrets first; templates live
+# in deploy/kubernetes/resources/secrets/*.example.yaml (CHANGE_ME only).
+#
+# Install the Helm releases before the first sync so the postgres-provision Job
+# can reach PostgreSQL and the Ingress backends exist:
+#   deploy/kubernetes/helm/{traefik,argocd,postgresql,rabbitmq,keycloak,jenkins}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: depi-gb
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/Omarioooo/depi_gb.git
+      targetRevision: infra
+      path: deploy/kubernetes/resources/namespaces
+      directory: { recurse: true }
+
+    - repoURL: https://github.com/Omarioooo/depi_gb.git
+      targetRevision: infra
+      path: deploy/kubernetes/resources/configs
+      directory: { recurse: true }
+
+    - repoURL: https://github.com/Omarioooo/depi_gb.git
+      targetRevision: infra
+      path: deploy/kubernetes/k8s
+      directory: { recurse: true }
+
+    - repoURL: https://github.com/Omarioooo/depi_gb.git
+      targetRevision: infra
+      path: deploy/kubernetes/resources/ingress
+      directory: { recurse: true }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

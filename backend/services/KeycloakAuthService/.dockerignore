@@ -1,0 +1,17 @@
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/.idea/
+**/.git/
+**/.gitignore
+**/*.user
+**/*.suo
+**/.env
+**/.env.*
+!**/.env.example
+**/*.md
+
+KeycloakAuthService.Tests/
+Dockerfile
+.dockerignore

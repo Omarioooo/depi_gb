@@ -1,0 +1,5 @@
+---
+postgres_host: localhost
+postgres_port: 5432
+postgres_default_db: postgres
+postgres_admin_user: postgres

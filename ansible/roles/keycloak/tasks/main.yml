@@ -1,0 +1,23 @@
+---
+- name: Obtain the Keycloak administrator access token
+  ansible.builtin.import_tasks: admin_tokens.yml
+
+- name: Create or update the Keycloak realm
+  ansible.builtin.import_tasks: realms.yml
+
+- name: Create or update the managed realm roles
+  ansible.builtin.import_tasks: roles.yml
+
+- name: Create or update the Keycloak clients
+  ansible.builtin.import_tasks: clients.yml
+
+- name: Grant the admin client its realm-management roles
+  ansible.builtin.import_tasks: admin_client_roles.yml
+  when: not ansible_check_mode
+
+- name: Create the default users
+  ansible.builtin.import_tasks: users.yml
+  
+- name: Sync the Auth Service Keycloak settings
+  ansible.builtin.import_tasks: auth_env.yml
+  when: not ansible_check_mode

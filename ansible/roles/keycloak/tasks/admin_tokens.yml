@@ -1,0 +1,19 @@
+---
+- name: Get Keycloak admin access token
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/realms/master/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      grant_type: password
+      client_id: "{{ admin_client_id }}"
+      username: "{{ keycloak_admin_user }}"
+      password: "{{ vault_keycloak_admin_password }}"
+    status_code: 200
+  register: token_response
+  no_log: true
+
+- name: Set Keycloak access token
+  ansible.builtin.set_fact:
+    keycloak_token: "{{ token_response.json.access_token }}"
+  no_log: true

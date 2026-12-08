@@ -1,0 +1,45 @@
+---
+# Postfix configuration dictionary, e.g.:
+# postfix_conf:
+#   relay_domains: "$mydestination"
+#   relayhost: "example.com"
+#
+postfix_conf: {}
+
+# Additional config maps/files, e.g.:
+# postfix_files:
+#   - name: sasl_passwd
+#     content: example.com user:password
+#     postmap: true
+#   - name: sender_canonical_maps
+#     content: /.+/  user@example.com
+postfix_files: []
+
+# Whether to run 'postfix check' before it's started
+postfix_check: true
+
+# Whether to make backup of current config
+postfix_backup: false
+
+# Whether to do multiple backups with timestamp (if true) or
+# single backup (if false and postfix_backup == true)
+postfix_backup_multiple: true
+
+# If true, manage the smtp related ports, 25/tcp, 465/tcp, and
+# 587/tcp using the firewall role.
+postfix_manage_firewall: false
+
+# If true, manage the smtp related ports, 25/tcp, 465/tcp, and
+# 587/tcp using the selinux role.
+postfix_manage_selinux: false
+postfix_secure_logging: true
+
+# Transactional update reboot: true reboots, false only notifies, null fails
+postfix_transactional_update_reboot_ok: null
+
+# Additional packages to install alongside postfix, e.g.:
+# postfix_additional_packages:
+#   - postfix-ldap
+postfix_additional_packages: []
+
+__postfix_write_log_file: false

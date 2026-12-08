@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: MIT
+---
+
+# ansible_facts required by the role, i.e. actual variables used without
+# the 'ansible_' prefix); see __rhc_required_fact_subsets for the subsets
+# they belong to
+__rhc_required_facts:
+  - distribution
+  - distribution_major_version
+  - distribution_version
+  # provides ansible_facts.python_version, used to pick the module
+  - python_version
+
+# the subsets of ansible_facts that need to be gathered in case any of the
+# fact in __rhc_required_facts is missing; see the documentation of
+# the 'gather_subset' parameter of the 'setup' module
+__rhc_required_fact_subsets: "{{ ['!all', '!min'] + __rhc_required_facts }}"
+
+__rhc_state_absent:
+  state: absent
+
+# empty string, used in case a variable is needed for an empty string
+__rhc_empty_string: ""
+
+__rhc_insights_conf: "/etc/insights-client/insights-client.conf"
+
+__rhc_insights_tags: "/etc/insights-client/tags.yaml"
+
+# name of the rhcd/yggdrasil systemd service that maintains the mqtt connection
+# to Insights, used for remediations; starting from EL 10 the service is the
+# upstream one, and no more the downstream-branded one
+__rhc_yggdrasil_systemd_service: "{{ 'yggdrasil' if (ansible_facts['distribution_major_version'] | int >= 10) else 'rhcd' }}"
+
+__rhc_write_log_file: false
+
+# Default path for the repository CA certificate when
+# rhc_repo_ca_cert_src, rhc_repo_ca_cert_content, or
+# rhc_repo_ca_cert_fetch_from_satellite is set without
+# an explicit rhc_repo_ca_cert destination
+__rhc_repo_ca_cert_default: /etc/pki/ca-trust/source/anchors/katello-server-ca.pem
+
+# URI for downloading the Satellite CA certificate, relative to
+# https://{{ rhc_server["hostname"] }} (with optional rhc_server.port)
+__rhc_repo_satellite_ca_cert_uri: /unattended/public/foreman_raw_ca
+
+# Path for Satellite certificate
+__rhc_rhsm_ca_cert_path: /etc/rhsm/ca/katello-server-ca.pem
+
+# BEGIN - DO NOT EDIT THIS BLOCK - rh distros variables
+# Ansible distribution identifiers that the role treats like RHEL
+__rhc_rh_distros:
+  - AlmaLinux
+  - CentOS
+  - RedHat
+  - Rocky
+
+# Same as above but includes Fedora
+__rhc_rh_distros_fedora: "{{ __rhc_rh_distros + ['Fedora'] }}"
+
+# Use this in conditionals to check if distro is Red Hat or clone
+__rhc_is_rh_distro: "{{ ansible_facts['distribution'] in __rhc_rh_distros }}"
+
+# Use this in conditionals to check if distro is Red Hat or clone, or Fedora
+__rhc_is_rh_distro_fedora: "{{ ansible_facts['distribution'] in __rhc_rh_distros_fedora }}"
+
+# Use these in conditionals to check if distro is Red Hat or clone of a specific major version
+__rhc_is_rh_distro_7: "{{ __rhc_is_rh_distro and ansible_facts['distribution_major_version'] == '7' }}"
+__rhc_is_rh_distro_8: "{{ __rhc_is_rh_distro and ansible_facts['distribution_major_version'] == '8' }}"
+__rhc_is_rh_distro_9: "{{ __rhc_is_rh_distro and ansible_facts['distribution_major_version'] == '9' }}"
+__rhc_is_rh_distro_10: "{{ __rhc_is_rh_distro and ansible_facts['distribution_major_version'] == '10' }}"
+# END - DO NOT EDIT THIS BLOCK - rh distros variables

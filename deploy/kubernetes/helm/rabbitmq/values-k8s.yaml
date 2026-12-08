@@ -1,0 +1,33 @@
+fullnameOverride: rabbitmq
+
+replicaCount: 1
+
+auth:
+  enabled: true
+  username: admin
+  existingSecret: rabbitmq-secret
+  existingPasswordKey: rabbitmq-password
+
+persistence:
+  enabled: true
+  storageClass: standard
+  size: 1Gi
+
+service:
+  type: ClusterIP
+  amqpPort: 5672
+  managementPort: 15672
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+metrics:
+  enabled: false
+
+managementPlugin:
+  enabled: true

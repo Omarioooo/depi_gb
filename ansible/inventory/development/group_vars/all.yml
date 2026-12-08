@@ -1,0 +1,28 @@
+---
+# Non-secret environment configuration. Secrets remain in Ansible Vault,
+# Kubernetes Secrets, or external secret stores.
+
+kubernetes_environment: development
+kubernetes_allowed_environments:
+  - development
+  - staging
+  - production
+
+kubernetes_scheme: http
+kubernetes_domain: local
+
+kubernetes_app_hostname: app.{{ kubernetes_domain }}
+kubernetes_keycloak_hostname: keycloak.{{ kubernetes_domain }}
+kubernetes_jenkins_hostname: jenkins.{{ kubernetes_domain }}
+kubernetes_rabbitmq_hostname: rabbitmq.{{ kubernetes_domain }}
+kubernetes_argocd_hostname: argocd.{{ kubernetes_domain }}
+
+kubernetes_app_url: "{{ kubernetes_scheme }}://{{ kubernetes_app_hostname }}"
+kubernetes_keycloak_url: "{{ kubernetes_scheme }}://{{ kubernetes_keycloak_hostname }}"
+kubernetes_keycloak_realm: inventory-realm
+kubernetes_keycloak_issuer: "{{ kubernetes_keycloak_url }}/realms/{{ kubernetes_keycloak_realm }}"
+kubernetes_jenkins_url: "{{ kubernetes_scheme }}://{{ kubernetes_jenkins_hostname }}"
+kubernetes_rabbitmq_url: "{{ kubernetes_scheme }}://{{ kubernetes_rabbitmq_hostname }}"
+kubernetes_argocd_url: "{{ kubernetes_scheme }}://{{ kubernetes_argocd_hostname }}"
+
+kubernetes_redirect_http_to_https: "{{ kubernetes_scheme == 'https' }}"

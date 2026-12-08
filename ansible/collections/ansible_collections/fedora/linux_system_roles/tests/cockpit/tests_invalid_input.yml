@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: MIT
+---
+- name: Verify invalid parameters are rejected
+  hosts: all
+  vars:
+    __invalid_input_failure_messages: >-
+      {{ ([ansible_failed_result.msg | default(''),
+           ansible_failed_result.msg.msg | default('')]
+          + (ansible_failed_result.results | default([])
+             | map(attribute='msg') | map('default', '') | list))
+         | join(' ') }}
+  tasks:
+    - name: Run invalid input tests
+      block:
+      # ====================================================
+      # Section 1: Verify role works with valid defaults
+      # ====================================================
+        - name: Run role with valid defaults
+          ansible.builtin.include_role:
+            name: fedora.linux_system_roles.cockpit
+
+      # ====================================================
+      # Section 2: argument_specs validation (Ansible 2.11+)
+      # ====================================================
+        - name: Run argument specs validation tests
+          when: ansible_version.full is version("2.11", ">=")
+          block:
+          # --- Test: invalid type ---
+            - name: Argument specs reject non-bool cockpit_enabled
+              block:
+                - name: Run role with non-bool cockpit_enabled
+                  ansible.builtin.include_role:
+                    name: fedora.linux_system_roles.cockpit
+                  vars:
+                    cockpit_enabled: "not_a_bool"
+              rescue:
+                - name: Mark invalid cockpit_enabled type rejected
+                  ansible.builtin.set_fact:
+                    __invalid_input_cockpit_enabled_type_failed: true
+                  when: >-
+                    "argument 'cockpit_enabled' is of type" in
+                    __invalid_input_failure_messages and
+                    'we were unable to convert to bool' in
+                    __invalid_input_failure_messages
+
+            - name: Assert invalid cockpit_enabled type was rejected
+              ansible.builtin.assert:
+                that:
+                  - __invalid_input_cockpit_enabled_type_failed | default(false)
+                fail_msg: >-
+                  argument_specs should reject cockpit_enabled with type
+                  string
+
+            - name: Argument specs reject non-bool cockpit_manage_firewall
+              block:
+                - name: Run role with non-bool cockpit_manage_firewall
+                  ansible.builtin.include_role:
+                    name: fedora.linux_system_roles.cockpit
+                  vars:
+                    cockpit_manage_firewall: "not_a_bool"
+              rescue:
+                - name: Mark invalid cockpit_manage_firewall type rejected
+                  ansible.builtin.set_fact:
+                    __invalid_input_cockpit_manage_firewall_type_failed: true
+                  when: >-
+                    "argument 'cockpit_manage_firewall' is of type" in
+                    __invalid_input_failure_messages and
+                    'we were unable to convert to bool' in
+                    __invalid_input_failure_messages
+
+            - name: Assert invalid cockpit_manage_firewall type was rejected
+              ansible.builtin.assert:
+                that:
+                  - >-
+                    __invalid_input_cockpit_manage_firewall_type_failed
+                    | default(false)
+                fail_msg: >-
+                  argument_specs should reject cockpit_manage_firewall with
+                  type string
+
+      # ====================================================
+      # Section 3: assert_role_vars validation (all versions)
+      # ====================================================
+
+        - name: Assert rejects cockpit_packages as integer
+          block:
+            - name: Run role with cockpit_packages as integer
+              ansible.builtin.include_role:
+                name: fedora.linux_system_roles.cockpit
+              vars:
+                cockpit_packages: 123
+          rescue:
+            - name: Mark cockpit_packages integer rejected
+              ansible.builtin.set_fact:
+                __invalid_input_cockpit_packages_integer_failed: true
+              when: >-
+                'cockpit_packages must be minimal, default, full, or a list of package names, got int'
+                in __invalid_input_failure_messages
+
+        - name: Assert cockpit_packages integer was rejected
+          ansible.builtin.assert:
+            that:
+              - >-
+                __invalid_input_cockpit_packages_integer_failed
+                | default(false)
+            fail_msg: >-
+              assert_role_vars should reject cockpit_packages when given
+              an integer value
+
+        - name: Assert rejects cockpit_port as string
+          block:
+            - name: Run role with cockpit_port as string
+              ansible.builtin.include_role:
+                name: fedora.linux_system_roles.cockpit
+              vars:
+                cockpit_port: "not_an_int"
+          rescue:
+            - name: Mark cockpit_port string rejected
+              ansible.builtin.set_fact:
+                __invalid_input_cockpit_port_string_failed: true
+              when: >-
+                'cockpit_port must be null or an integer, got str'
+                in __invalid_input_failure_messages or
+                'cockpit_port must be null or an integer, got AnsibleUnicode'
+                in __invalid_input_failure_messages
+
+        - name: Assert cockpit_port string was rejected
+          ansible.builtin.assert:
+            that:
+              - >-
+                __invalid_input_cockpit_port_string_failed
+                | default(false)
+            fail_msg: >-
+              assert_role_vars should reject cockpit_port when given
+              a string value
+
+        - name: Assert rejects cockpit_transactional_update_reboot_ok as string
+          block:
+            - name: Run role with cockpit_transactional_update_reboot_ok as string
+              ansible.builtin.include_role:
+                name: fedora.linux_system_roles.cockpit
+              vars:
+                cockpit_transactional_update_reboot_ok: "not_a_bool"
+          rescue:
+            - name: Mark cockpit_transactional_update_reboot_ok string rejected
+              ansible.builtin.set_fact:
+                __invalid_input_cockpit_transactional_update_reboot_ok_string_failed: true
+              when: >-
+                'cockpit_transactional_update_reboot_ok must be null or a boolean, got str'
+                in __invalid_input_failure_messages or
+                'cockpit_transactional_update_reboot_ok must be null or a boolean, got AnsibleUnicode'
+                in __invalid_input_failure_messages
+
+        - name: Assert cockpit_transactional_update_reboot_ok string was rejected
+          ansible.builtin.assert:
+            that:
+              - >-
+                __invalid_input_cockpit_transactional_update_reboot_ok_string_failed
+                | default(false)
+            fail_msg: >-
+              assert_role_vars should reject cockpit_transactional_update_reboot_ok
+              when given a string value
+
+      always:
+        - name: Clear test facts
+          ansible.builtin.set_fact:
+            __invalid_input_cockpit_enabled_type_failed: null
+            __invalid_input_cockpit_manage_firewall_type_failed: null
+            __invalid_input_cockpit_packages_integer_failed: null
+            __invalid_input_cockpit_port_string_failed: null
+            __invalid_input_cockpit_transactional_update_reboot_ok_string_failed: null
+          tags: tests::cleanup

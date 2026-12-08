@@ -1,0 +1,64 @@
+---
+- name: Test we can write global config with given permissions
+  hosts: all
+  vars:
+    __ssh_test_backup_files:
+      - /etc/ssh/ssh_config.d/00-ansible.conf
+      - /etc/ssh/ssh_config
+
+  tasks:
+    - name: Backup configuration files
+      include_tasks: tasks/backup.yml
+
+  # NOTE: This must be a set_fact (evaluated now, while ansible_facts is
+  # still populated) rather than a play var (which is a lazy template).
+  # run_role_with_clear_facts.yml clears ansible_facts before running the
+  # role, and the role's argument_specs validation templates every passed
+  # variable before the role re-gathers facts - a lazy template here would
+  # fail with "'dict object' has no attribute 'os_family'".
+    - name: Determine expected file owner for this platform
+      ansible.builtin.set_fact:
+      # SUSE Minimal VM images do not have the daemon user
+        __ssh_test_owner: >-
+          {{ 'nobody' if ansible_facts['os_family'] == 'Suse'
+             else 'daemon' }}
+
+    - name: Run role
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        ssh:
+          Compression: true
+          GSSAPIAuthentication: false
+      # bad example
+        ssh_config_owner: "{{ __ssh_test_owner }}"
+        ssh_config_group: "{{ __ssh_test_owner }}"
+        ssh_config_mode: 600
+
+    - name: Verify the configuration file was created with right content
+      block:
+        - name: Download the global configuration file
+          slurp:
+            src: "{{ main_ssh_config }}"
+          register: config
+
+        - name: Stat the configuration file too
+          stat:
+            path: "{{ main_ssh_config }}"
+          register: config_mode
+
+        - name: Verify the options are in the file
+          assert:
+            that:
+              - "'Compression yes' in config.content | b64decode"
+              - "'GSSAPIAuthentication no' in config.content | b64decode"
+
+        - name: Verify the file has expected permissions
+          assert:
+            that:
+              - config_mode.stat.exists
+              - config_mode.stat.gr_name == __ssh_test_owner
+              - config_mode.stat.pw_name == __ssh_test_owner
+              - config_mode.stat.mode == '0600'
+
+    - name: Restore configuration files
+      include_tasks: tasks/restore.yml

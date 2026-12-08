@@ -1,0 +1,211 @@
+---
+- name: Test misc features of the storage role
+  hosts: all
+  become: true
+  vars:
+    storage_safe_mode: false
+    mount_location: /opt/test1
+    volume_group_size: "5g"
+    volume1_size: "4g"
+    too_large_size: "{{ (unused_disk_subfact.sectors | int * 1.2) * 512 }}"
+    __storage_min_size: "{{ volume_group_size }}"
+    __storage_max_return: 1
+  tags:
+    - tests::lvm
+  tasks:
+    - name: Prep storage role and discover unused disks
+      ansible.builtin.include_tasks: tasks/setup.yml
+
+    - name: Set unused_disk_subfact
+      set_fact:
+        unused_disk_subfact: "{{ ansible_facts['devices'][unused_disks[0]] }}"
+
+    - name: Test creating ext4 filesystem with valid parameter "-Fb 4096"
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: foo
+            type: lvm
+            disks: "{{ unused_disks }}"
+            volumes:
+              - name: test1
+                fs_type: ext4
+                size: "{{ volume1_size }}"
+                fs_create_options: -Fb 4096
+                mount_point: "{{ mount_location }}"
+
+    - name: Verify results
+      include_tasks: verify-role-results.yml
+
+    - name: Remove the volume group created above
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: foo
+            type: lvm
+            disks: "{{ unused_disks }}"
+            state: absent
+
+    - name: Verify results - 2
+      include_tasks: verify-role-results.yml
+
+    - name: >-
+        Test for correct handling of invalid parameter when creating ext4
+        filesystem
+      include_tasks: verify-role-failed.yml
+      vars:
+        __storage_failed_regex: >-
+          Failed to commit changes to disk.*(FSError.*format failed:
+          1.*/dev/mapper/foo-test1|
+          Process reported exit code 1: mke2fs: invalid block size - 389)
+        __storage_failed_msg: >-
+          Unexpected behavior when creating ext4 filesystem with invalid
+          parameter
+        __storage_failed_params:
+          storage_pools:
+            - name: foo
+              type: lvm
+              disks: "{{ unused_disks }}"
+              volumes:
+                - name: test1
+                  fs_type: ext4
+                  size: "{{ volume1_size }}"
+                  fs_create_options: -Fb 389
+                  mount_point: "{{ mount_location }}"
+
+    - name: Remove the volume group created above - 2
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: foo
+            type: lvm
+            disks: "{{ unused_disks }}"
+            state: absent
+
+    - name: >-
+        Create one LVM logical volume under one volume group, size
+        {{ volume1_size }}
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: foo
+            type: lvm
+            disks: "{{ unused_disks }}"
+            volumes:
+              - name: test1
+                fs_type: ext4
+                size: "{{ volume1_size }}"
+                mount_point: "{{ mount_location }}"
+
+    - name: Verify results - 3
+      include_tasks: verify-role-results.yml
+
+    - name: Test for correct handling resize large size
+      include_tasks: verify-role-failed.yml
+      vars:
+        __storage_failed_regex: >-
+          volume.*test1.*cannot be resized to.*
+        __storage_failed_msg: >-
+          Unexpected behavior when resizing with large size
+        __storage_failed_params:
+          storage_pools:
+            - name: foo
+              type: lvm
+              disks: "{{ unused_disks }}"
+              volumes:
+                - name: test1
+                  fs_type: ext4
+                  size: "{{ too_large_size }}"
+                  mount_point: "{{ mount_location }}"
+
+    - name: Remove the volume group created above - 3
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: foo
+            type: lvm
+            disks: "{{ unused_disks }}"
+            state: absent
+
+    - name: Create one partition on one disk
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_pools:
+          - name: foo
+            type: partition
+            disks: "{{ unused_disks }}"
+            volumes:
+              - name: test1
+                type: partition
+                fs_type: ext4
+                mount_point: "{{ mount_location }}"
+
+    - name: Verify results - 4
+      include_tasks: verify-role-results.yml
+
+    - name: Test setting up disk volume will remove the partition create above
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_volumes:
+          - name: foo
+            type: disk
+            disks: "{{ unused_disks }}"
+            fs_type: ext4
+            fs_create_options: -F
+            mount_point: "{{ mount_location }}"
+            mount_options: rw,noatime,defaults
+
+    - name: Verify results - 5
+      include_tasks: verify-role-results.yml
+      vars:
+        __storage_verify_mount_options: true
+
+    - name: Remove the disk volume created above
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_volumes:
+          - name: foo
+            type: disk
+            disks: "{{ unused_disks }}"
+            state: absent
+
+  # rhel7 has a limitation of 128g swap size
+    - name: Get unused disks for swap
+      ansible.builtin.include_tasks: tasks/get_unused_disk.yml
+      vars:
+        min_size: "{{ volume_group_size }}"
+        max_return: 1
+        disks_needed: 1
+        max_size: >-
+          {{ '127g' if (ansible_facts['os_family'] == 'RedHat'
+          and ansible_facts['distribution_major_version'] is version('8', '<'))
+          else '0' }}
+
+    - name: Save disk used for swap
+      set_fact:
+        __swap_disk: "{{ unused_disks[0] }}"
+
+    - name: >-
+        Test for correct handling of mounting a non-mountable formatting type
+      include_tasks: verify-role-failed.yml
+      vars:
+        __storage_failed_regex: >-
+          volume.*test1.*has a mount point but no mountable file system
+        __storage_failed_msg: >-
+          Unexpected behavior when mount swap filesystem
+        __storage_failed_params:
+          storage_volumes:
+            - name: test1
+              type: disk
+              disks: "{{ [__swap_disk] }}"
+              fs_type: swap
+              mount_point: "{{ mount_location }}"
+
+    - name: Remove the disk volume created above - 2
+      include_tasks: tasks/run_role_with_clear_facts.yml
+      vars:
+        storage_volumes:
+          - name: test1
+            type: disk
+            disks: "{{ [__swap_disk] }}"
+            state: absent

@@ -1,0 +1,30 @@
+---
+# One database and one login role per application service. The Auth Service is
+# Keycloak-only and has no local database.
+# Role and database names are non-secret identifiers. Every password comes from
+# the encrypted vault/database.yml file. The K8s postgres-provision Job uses the
+# same role/database names with the copies in postgresql-secret.
+postgres_databases:
+  - name: product_db
+    owner: product_service
+    password: "{{ vault_product_db_password }}"
+
+  - name: inventory_db
+    owner: inventory_service
+    password: "{{ vault_inventory_db_password }}"
+
+  - name: procurement_db
+    owner: procurement_service
+    password: "{{ vault_procurement_db_password }}"
+
+  - name: notification_db
+    owner: notification_service
+    password: "{{ vault_notification_db_password }}"
+
+  - name: supplier_db
+    owner: supplier_service
+    password: "{{ vault_supplier_db_password }}"
+
+  - name: keycloak_db
+    owner: keycloak_service
+    password: "{{ vault_keycloak_db_password }}"

@@ -1,0 +1,6 @@
+# Only gateway/Dockerfile builds from the repository root; it needs the dashboard source and its own config.
+*
+!frontend
+!gateway
+frontend/node_modules
+frontend/dist

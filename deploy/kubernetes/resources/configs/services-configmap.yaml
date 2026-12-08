@@ -1,0 +1,40 @@
+# GENERATED FILE - DO NOT EDIT.
+# Source of truth: ansible/inventory/development/group_vars/all.yml
+# Regenerate from ansible/:
+#   ansible-playbook -i inventory/development playbooks/render-kubernetes-config.yml
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: services-configmap
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  namespace: services
+data:
+  # Internal URL used for OIDC discovery, JWKS and the Admin API. The Helm
+  # Keycloak Service listens on port 80; the container itself listens on 8080.
+  KEYCLOAK_BASE_URL: http://keycloak.infra.svc.cluster.local
+  KEYCLOAK_REALM: inventory-realm
+  KEYCLOAK_ISSUER: http://keycloak.local/realms/inventory-realm
+  KEYCLOAK_AUDIENCE: inventory-app
+  KEYCLOAK_CLIENT_ID: inventory-client
+  KEYCLOAK_ADMIN_CLIENT_ID: inventory-admin-client
+
+  # RabbitMQ is the Helm release in namespace infra. Applications use AMQP 5672.
+  RABBITMQ_HOST: rabbitmq.infra.svc.cluster.local
+
+  PRODUCT_SERVICE_URL: http://product-service.services.svc.cluster.local:8080
+  INVENTORY_SERVICE_URL: http://inventory-service.services.svc.cluster.local:8080
+
+  NOTIFICATION_MAX_DELIVERIES: "5"
+  NOTIFICATION_RETRY_DELAY_SECONDS: "2"
+
+  # Gateway: nginx's resolver ignores the pod's DNS search domains, so it needs
+  # the cluster DNS and full service names (<name>.services.svc.cluster.local).
+  NGINX_RESOLVER: kube-dns.kube-system.svc.cluster.local
+  UPSTREAM_SUFFIX: .services.svc.cluster.local
+
+  # The pod network (kind's default). Requests from here (the ingress
+  # controller) are trusted to carry the real client IP in X-Forwarded-For.
+  # Change it to the cluster's pod CIDR elsewhere.
+  TRUSTED_PROXY_CIDR: 10.244.0.0/16

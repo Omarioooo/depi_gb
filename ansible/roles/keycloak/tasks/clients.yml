@@ -1,0 +1,118 @@
+---
+- name: Create inventory user client
+  middleware_automation.keycloak.keycloak_client:
+    auth_keycloak_url: "{{ keycloak_url }}"
+    token: "{{ keycloak_token }}"
+    realm: "{{ realm_name }}"
+    client_id: "{{ app_client_id }}"
+    name: Inventory user client
+    enabled: true
+    protocol: openid-connect
+    public_client: false
+    standard_flow_enabled: false
+    direct_access_grants_enabled: true
+    state: present
+    protocol_mappers:
+      - name: inventory-app
+        protocol: openid-connect
+        protocolMapper: oidc-audience-mapper
+        config:
+          included.custom.audience: "{{ app_audience }}"
+          access.token.claim: "true"
+          id.token.claim: "false"
+          userinfo.token.claim: "false"
+          introspection.token.claim: "true"
+  no_log: true
+
+- name: Look up inventory user client
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId={{ app_client_id | urlencode }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: keycloak_app_client_lookup
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Check inventory user client exists
+  ansible.builtin.assert:
+    that:
+      - keycloak_app_client_lookup.json | length == 1
+    fail_msg: "Could not find the inventory user client."
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Get inventory user client secret
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ keycloak_app_client_lookup.json[0].id }}/client-secret"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: keycloak_app_client_secret_response
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Store inventory user client secret
+  ansible.builtin.set_fact:
+    keycloak_app_client_secret: "{{ keycloak_app_client_secret_response.json.value | default('') }}"
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Check inventory user client secret
+  ansible.builtin.fail:
+    msg: "Keycloak did not return the inventory user client secret."
+  when:
+    - not ansible_check_mode
+    - keycloak_app_client_secret | default('') | length == 0
+
+- name: Create inventory admin API client
+  middleware_automation.keycloak.keycloak_client:
+    auth_keycloak_url: "{{ keycloak_url }}"
+    token: "{{ keycloak_token }}"
+    realm: "{{ realm_name }}"
+    client_id: "{{ app_admin_client_id }}"
+    name: Inventory admin API client
+    enabled: true
+    protocol: openid-connect
+    public_client: false
+    standard_flow_enabled: false
+    direct_access_grants_enabled: false
+    service_accounts_enabled: true
+    state: present
+    default_client_scopes: "{{ keycloak_admin_client_default_scopes }}"
+  no_log: true
+
+- name: Look up inventory admin client
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients?clientId={{ app_admin_client_id | urlencode }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: keycloak_admin_client_lookup
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Store inventory admin client ID
+  ansible.builtin.set_fact:
+    keycloak_admin_client_id: "{{ keycloak_admin_client_lookup.json[0].id }}"
+  when: not ansible_check_mode
+
+- name: Get inventory admin client secret
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/admin/realms/{{ realm_name }}/clients/{{ keycloak_admin_client_id }}/client-secret"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ keycloak_token }}"
+    status_code: 200
+  register: keycloak_admin_client_secret_response
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Store inventory admin client secret
+  ansible.builtin.set_fact:
+    keycloak_admin_client_secret: "{{ keycloak_admin_client_secret_response.json.value | default('') }}"
+  no_log: true
+  when: not ansible_check_mode

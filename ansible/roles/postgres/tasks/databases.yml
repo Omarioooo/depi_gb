@@ -1,0 +1,13 @@
+---
+- name: Create databases
+  community.postgresql.postgresql_db:
+    name: "{{ item.name }}"
+    owner: "{{ item.owner }}"
+    login_host: "{{ postgres_host }}"
+    login_port: "{{ postgres_port }}"
+    login_user: "{{ postgres_admin_user }}"
+    login_password: "{{ vault_postgres_admin_password }}"
+    maintenance_db: "{{ postgres_default_db }}"
+    state: present
+  loop: "{{ postgres_databases }}"
+  no_log: true

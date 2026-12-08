@@ -1,0 +1,63 @@
+---
+- name: Determine if system is booted with systemd
+  when: __firewall_is_booted is not defined
+  block:
+    - name: Run systemctl
+    # noqa command-instead-of-module
+      command: systemctl is-system-running
+      register: __is_system_running
+      changed_when: false
+      failed_when: false
+      check_mode: "{{ __firewall_test_check_mode | d(ansible_check_mode) }}"
+
+    - name: Require installed systemd
+      fail:
+        msg: "Error: This role requires systemd to be installed."
+      when: '"No such file or directory" in __is_system_running.msg | d("")'
+
+    - name: Set flag to indicate that systemd runtime operations are available
+      set_fact:
+      # see https://www.man7.org/linux/man-pages/man1/systemctl.1.html#:~:text=is-system-running%20output
+        __firewall_is_booted: "{{ __is_system_running.stdout != 'offline' }}"
+
+- name: Install firewalld
+  package:
+    name: "{{ __firewall_packages_base + __firewall_packages_extra }}"
+    state: present
+    use: "{{ (__firewall_is_ostree | d(false)) | ternary('ansible.posix.rhel_rpm_ostree', omit) }}"
+  register: firewall_package_result
+  check_mode: "{{ __firewall_test_check_mode | d(ansible_check_mode) }}"
+
+# A staged install reports ok on re-runs, so ask rpm (by provides) if it is live.
+- name: Check whether the packages are live on a transactional update system
+  command: # noqa command-instead-of-module
+    argv: "{{ ['rpm', '-q', '--whatprovides'] + __firewall_packages_base + __firewall_packages_extra }}"
+  register: __firewall_packages_live
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: __firewall_is_transactional | d(false)
+
+- name: Handle reboot for transactional update systems
+  when:
+    - __firewall_is_transactional | d(false)
+    - firewall_package_result is changed or (__firewall_packages_live.rc | d(0)) != 0
+  block:
+    - name: Notify user that reboot is needed to apply changes
+      debug:
+        msg: >
+          Reboot required to apply changes due to transactional updates.
+
+    - name: Reboot transactional update systems
+      reboot:
+        msg: Rebooting the system to apply transactional update changes.
+      when:
+        - firewall_transactional_update_reboot_ok is not none
+        - firewall_transactional_update_reboot_ok | bool
+
+    - name: Fail if reboot is needed and not set
+      fail:
+        msg: >
+          Reboot is required but not allowed. Please set 'firewall_transactional_update_reboot_ok' to proceed.
+      when:
+        - firewall_transactional_update_reboot_ok is none
