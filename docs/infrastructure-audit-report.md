@@ -13,7 +13,7 @@
 | Traefik chart | 43.1.0 (Traefik v3.8.0) |
 | Argo CD chart | argo-cd 8.3.1 (wrapped by local chart 0.3.0) |
 | PostgreSQL chart | 18.12.32 (PostgreSQL 18.7.0) |
-| RabbitMQ chart | 16.0.14 (RabbitMQ 4.1.3) |
+| RabbitMQ chart | CloudPirates 0.21.34 (RabbitMQ 4.4.0, image `4.4.0-management`) |
 | Keycloak chart | 25.2.0 (Keycloak 26.3.3) |
 | Jenkins chart | 5.14.10 (Jenkins 2.580.3) |
 
@@ -51,9 +51,9 @@
 | INF-21 | The PostgreSQL provisioning script hardcoded role and database names | Medium | Completed |
 | INF-22 | Keycloak credentials were consistent where readable; Ansible Vault still needs manual verification | Medium | Partially completed |
 | INF-23 | Dead Auth DB code and stale Auth database documentation remained after a merge | Medium | Completed |
-| INF-24 | RabbitMQ username still differs between the Helm release and `services-secrets`/`.env` | High | Not completed |
+| INF-24 | RabbitMQ username differs between the Helm release and `services-secrets`/`.env` | High | Partially completed |
 
-The main remaining blockers are external: TLS certificates and real hostnames, Ansible Vault alignment with the Kubernetes Secrets, RabbitMQ username alignment, Keycloak realm/client provisioning against the in-cluster instance, and a cluster that provides the `standard` StorageClass, a LoadBalancer implementation, and the locally built images.
+The main remaining blockers are external: TLS certificates and real hostnames, Ansible Vault alignment with the Kubernetes Secrets, RabbitMQ PVC/data and broker-user migration from the old Bitnami release, Keycloak realm/client provisioning against the in-cluster instance, and a cluster that provides the `standard` StorageClass, a LoadBalancer implementation, and the locally built images.
 
 ---
 
@@ -126,7 +126,7 @@ The main remaining blockers are external: TLS certificates and real hostnames, A
 **Files changed:**
 
 - `deploy/kubernetes/helm/keycloak/values-k8s.yaml`
-- `deploy/kubernetes/resources/configmaps/services-configmap.yaml`
+- `deploy/kubernetes/resources/configs/services-configmap.yaml`
 - `deploy/kubernetes/resources/ingress/keycloak-ingress.yaml`
 - `deploy/kubernetes/resources/ingress/README.md`
 
@@ -163,7 +163,7 @@ The PostgreSQL chart creates one server and at most one application database/use
 - `deploy/kubernetes/helm/postgresql/values-k8s.yaml`
 - `deploy/kubernetes/k8s/infra/postgres-provision/configmap.yaml`
 - `deploy/kubernetes/k8s/infra/postgres-provision/job.yaml`
-- `deploy/kubernetes/resources/configmaps/infra-configmap.yaml`
+- `deploy/kubernetes/resources/configs/infra-configmap.yaml`
 - `deploy/kubernetes/resources/secrets/postgresql-secret.example.yaml`
 - `ansible/roles/postgres/defaults/main.yml`
 
@@ -183,9 +183,17 @@ The PostgreSQL chart creates one server and at most one application database/use
 - ConfigMap and Secret references in the Job resolve to `infra-configmap` and the documented `postgresql-secret` keys.
 - The Job uses `postgres:18-alpine` against the chart's PostgreSQL 18.7.0 server.
 
-**Remaining issue:** The Job is a normal Kubernetes Job, not a Helm hook; a Kubernetes Job is immutable after creation. After changing a password, delete the Job and let it be recreated.
+**Remaining issue:** No Kubernetes Job immutability remains. Ansible provisioning is idempotent, but credential equality across encrypted Ansible Vault, `postgresql-secret`, `services-secrets`, Keycloak, and consumers must be verified **in memory without printing**; no database, permission, PVC, or data reset is proposed. Live PostgreSQL permissions/data were not inspected in this repo-only change.
 
-**Deployment prerequisite:** Create `postgresql-secret` with matching passwords; install PostgreSQL; apply `deploy/kubernetes/k8s/infra/postgres-provision/`; wait for completion before starting Keycloak.
+**Deployment prerequisite:** Create `postgresql-secret` + matching Ansible Vault + `services-secrets` passwords; install PostgreSQL; run `make postgres-config`; run `make postgres-provision-with-port-forward`; then start Keycloak.
+
+> **Revision 4:** Kubernetes `k8s/infra/postgres-provision/` was removed. Ansible
+> `postgres.yml`, invoked through `postgres-provision-with-port-forward`, is now
+> the sole PostgreSQL provisioning mechanism. The existing six service databases
+> + roles and `keycloak_db`/`keycloak_service` are unchanged. Historical
+> Revision 1/2 findings above describe the superseded Kubernetes Job, not current
+> repo contents. No PostgreSQL PVC, database, permission, or credential reset is
+> part of this migration.
 
 ---
 
@@ -200,17 +208,56 @@ The RabbitMQ chart was configured with `auth.existingPasswordSecret` but not `au
 - `deploy/kubernetes/resources/secrets/rabbitmq-secret.example.yaml`
 - `deploy/kubernetes/resources/secrets/services-secrets.example.yaml`
 
-**Fix:** Set `auth.username: depi`, `auth.existingPasswordSecret: rabbitmq-secret`, and the explicit `auth.existingSecretPasswordKey: rabbitmq-password`. The example Secrets use the same username and key.
+**Fix (original, Bitnami chart):** Set `auth.username: depi`, `auth.existingPasswordSecret: rabbitmq-secret`, and the explicit `auth.existingSecretPasswordKey: rabbitmq-password`. The example Secrets use the same username and key.
 
-**Validation:**
+**Validation (original, Bitnami chart):**
 
 - RabbitMQ lint and template passed.
 - Render reads `rabbitmq-secret` and uses `RABBITMQ_PASSWORD_FILE=/opt/bitnami/rabbitmq/secrets/rabbitmq-password`.
 - The rendered Service exposes only `5672` (AMQP) and `15672` (management), type ClusterIP.
 
-**Remaining issue:** No automatic rotation; changing the password requires updating both `rabbitmq-secret` and `services-secrets` and restarting consumers.
+> **Revision 3 (current):** The Bitnami RabbitMQ chart was replaced by the
+> CloudPirates chart `0.21.34` (app `4.4.0`, image tag `4.4.0-management`). The
+> Secret contract is now `rabbitmq-secret.password` and
+> `rabbitmq-secret.erlang-cookie`, the chart username is `admin`, and the
+> validation script, examples, and documentation were aligned. The original
+> Bitnami setting names above (`auth.existingPasswordSecret`,
+> `auth.existingSecretPasswordKey`, `rabbitmq-password`, `depi`,
+> `RABBITMQ_PASSWORD_FILE`, `/opt/bitnami/...`) are historical and must not be
+> reintroduced.
 
-**Deployment prerequisite:** Create `rabbitmq-secret`; copy the same password into `services-secrets`.
+**Current configuration (`deploy/kubernetes/helm/rabbitmq/values-k8s.yaml`):**
+
+- `auth.username: admin`
+- `auth.existingSecret: rabbitmq-secret`
+- `auth.existingPasswordKey: password`
+- `auth.existingErlangCookieKey: erlang-cookie`
+- `image.tag: "4.4.0-management"`
+- `fullnameOverride: rabbitmq`, Service type ClusterIP, ports `5672` and `15672`
+
+**Current validation:** `make check-helm` lints and renders the chart; the render
+produces a Service named `rabbitmq` (`5672`→`amqp`, `15672`→`mgmt`),
+`RABBITMQ_DEFAULT_USER=admin`, `RABBITMQ_DEFAULT_PASS` from
+`rabbitmq-secret.password`, and `RABBITMQ_ERLANG_COOKIE` from
+`rabbitmq-secret.erlang-cookie`. The PVC template is still `data` (`1Gi`,
+`standard`, `ReadWriteOnce`), so the claim name `data-rabbitmq-0` is unchanged.
+`scripts/check-kubernetes-secrets.sh` now validates `password`,
+`erlang-cookie`, `RABBITMQ_USER=admin`, and the
+`rabbitmq-secret.password` ↔ `services-secrets.RABBITMQ_PASSWORD` match.
+
+**Remaining issue:** No automatic rotation; changing the password requires
+updating both `rabbitmq-secret` and `services-secrets` and restarting consumers.
+The bigger risk is data migration: Bitnami mounted the PVC at
+`/opt/bitnami/rabbitmq/.rabbitmq/mnesia` while CloudPirates mounts
+`/var/lib/rabbitmq`, and an existing broker may still have only the `depi` user.
+Repository rendering does not prove PVC contents, cookie alignment, or a
+broker-side `admin` user.
+
+**Deployment prerequisite:** `infra/rabbitmq-secret` must contain `password` and
+`erlang-cookie`, `services-secrets.RABBITMQ_PASSWORD` must equal the former,
+`services-secrets.RABBITMQ_USER=admin`, and the existing PVC/broker state must be
+verified (and backed up) before any `helm upgrade`. `make secrets-apply` only
+creates missing Secrets; it does not repair old keys on an existing Secret.
 
 ---
 
@@ -246,8 +293,8 @@ Application Deployments referenced legacy ConfigMap/Secret names and the `postgr
 
 **Files changed:**
 
-- `deploy/kubernetes/resources/configmaps/services-configmap.yaml`
-- `deploy/kubernetes/resources/configmaps/infra-configmap.yaml`
+- `deploy/kubernetes/resources/configs/services-configmap.yaml`
+- `deploy/kubernetes/resources/configs/infra-configmap.yaml`
 - `deploy/kubernetes/k8s/services/auth/deployment.yaml`
 - `deploy/kubernetes/k8s/services/product/deployment.yaml`
 - `deploy/kubernetes/k8s/services/inventory/deployment.yaml`
@@ -308,13 +355,13 @@ Raw manifests under `deploy/kubernetes/k8s/infra/` defined PostgreSQL, RabbitMQ,
 
 - `deploy/argocd/application.yaml`
 - `deploy/kubernetes/resources/namespaces/*.yaml` (sync-wave annotations)
-- `deploy/kubernetes/resources/configmaps/*.yaml` (sync-wave annotations)
+- `deploy/kubernetes/resources/configs/*.yaml` (sync-wave annotations)
 - `deploy/kubernetes/resources/ingress/*.yaml` (sync-wave annotations)
 
 **Fix:** Sources now point at the real paths:
 
 1. `deploy/kubernetes/resources/namespaces`
-2. `deploy/kubernetes/resources/configmaps`
+2. `deploy/kubernetes/resources/configs`
 3. `deploy/kubernetes/k8s`
 4. `deploy/kubernetes/resources/ingress`
 
@@ -615,13 +662,28 @@ Despite that, `auth_db` was still present in `ansible/roles/postgres/defaults/ma
 
 **Validation:** `dotnet build KeycloakAuthService.API.csproj` succeeds with 0 warnings and 0 errors.
 
-### INF-24 — RabbitMQ username mismatch (High, Not completed)
+### INF-24 — RabbitMQ username mismatch (High, Partially completed)
 
-**Confirmed:** The RabbitMQ Helm release creates a chart-managed user, while `.env`, `.env.example`, and `services-secrets` contain a different application username. The passwords match, but the username does not, so Inventory and Notification messaging would fail authentication.
+**Original finding (confirmed):** The RabbitMQ Helm release created a chart-managed user, while `.env`, `.env.example`, and `services-secrets` contained a different application username. The passwords matched, but the username did not, so Inventory and Notification messaging would fail authentication.
 
-**Fix:** Not applied. This is outside the PostgreSQL/Keycloak credential scope and requires choosing one authoritative username. It is reported here rather than silently changed.
+**Original fix:** Not applied. This was outside the PostgreSQL/Keycloak credential scope and required choosing one authoritative username.
 
-**Manual action:** Align `services-secrets.RABBITMQ_USER` and `.env` with the RabbitMQ Helm value (or change the Helm value), then restart the consumers.
+> **Revision 3:** `admin` is now the authoritative username in the repository:
+> `deploy/kubernetes/helm/rabbitmq/values-k8s.yaml` sets `auth.username: admin`,
+> `services-secrets.example.yaml` and `.env.example` use `RABBITMQ_USER=admin`,
+> and `scripts/check-kubernetes-secrets.sh` rejects any other value. The local
+> `services-secrets.yaml` already used `admin`.
+
+**Remaining:** The repository contract is aligned, but a live cluster was not
+reachable for this revision, so it is unverified whether an existing RabbitMQ
+broker/volume still carries only the old `depi` user and whether the `admin` user
+was ever created. The chart's `RABBITMQ_DEFAULT_USER` only affects a fresh
+initialization; it does not rename an existing user.
+
+**Manual action:** After a read-only preflight and backup, verify that `admin`
+exists in the broker with the required vhost permissions (or migrate the old
+user), then restart the Inventory and Notification consumers. Do not assume the
+Kubernetes Secret keys prove broker-side authentication.
 
 ### Credential contract status
 
@@ -658,7 +720,7 @@ Values were compared without printing them. “EQUAL” means the readable copie
 ### Manual actions
 
 1. **Ansible Vault:** remove `vault_auth_db_password` if it exists, add/verify `vault_procurement_db_password`, `vault_notification_db_password`, and `vault_supplier_db_password`, and align every Vault value with the Kubernetes Secrets. The Vault files cannot be edited without the Vault password.
-2. **RabbitMQ username:** align the Helm release user, `.env`, and `services-secrets` (INF-24).
+2. **RabbitMQ username:** the repository now uses `admin` consistently (INF-24); verify the live broker user and migrate any existing `depi` user after backing up the PVC.
 3. **Keycloak realm:** run the Ansible `keycloak` role against the target instance when available; copy the generated client secrets into `services-secrets`. Do not print them.
 4. **Docker Compose:** still uses the PostgreSQL admin user (INF-17). `.env` now has the complete per-service key set, so a separate least-privilege Compose change is possible.
 5. **Jenkins admin password:** remains externally managed; no source is committed.
@@ -670,7 +732,7 @@ Values were compared without printing them. “EQUAL” means the readable copie
 1. **Hostnames and TLS** — Replace `argocd.local`, `auth.example.com`, `jenkins.example.com`, and `rabbitmq.example.com` consistently. Add `tls` blocks to the Ingresses and either a cert-manager resolver or a pre-created TLS Secret. Until then HTTPS routes do not exist.
 2. **Secrets** — The five payloads exist locally with mode `0600`, populated from `.env` and the sibling namespace copy. No `CHANGE_ME` placeholder remains. Keep each per-service password identical across `postgresql-secret` and `services-secrets`; the readable copies currently match.
 3. **Ansible Vault** — Remove `vault_auth_db_password` if present, add/verify the procurement/notification/supplier database keys, and align every Vault value with the Kubernetes Secrets. The Vault password is required; it was not available during this audit, so Vault-to-Secret equality is unverified.
-4. **RabbitMQ username** — Align the Helm chart user with `services-secrets.RABBITMQ_USER` and `.env`. The passwords match; the usernames do not (INF-24).
+4. **RabbitMQ username and data** — The repository uses `admin` consistently (INF-24) and the chart is CloudPirates `0.21.34` with Secret keys `password`/`erlang-cookie` (INF-05). Before any in-place upgrade, verify the existing StatefulSet immutable fields, PVC layout, Erlang cookie, and broker user, and take a verified backup. The old Bitnami mount path differs from CloudPirates, so PVC reuse is not proven safe.
 5. **Keycloak realm** — The Helm chart only bootstraps the master admin. Run the Ansible `keycloak` role against the in-cluster Keycloak (port-forward documented in `deploy/kubernetes/README.md`) to create `inventory-realm`, both clients, the audience mapper, and the `manager`/`staff`/`system_administrator` roles. Copy the generated client secrets into `services-secrets`.
 6. **Storage** — PostgreSQL, RabbitMQ, and Jenkins request `storageClass: standard`; change it if the cluster uses a different class.
 7. **Images** — Application Deployments use `:local` images and `imagePullPolicy: Never`. Build/load them on the target nodes (kind/Minikube) or replace them with registry images for a real cluster.
@@ -723,12 +785,12 @@ Values were compared without printing them. “EQUAL” means the readable copie
 - `deploy/kubernetes/helm/{keycloak,postgresql,rabbitmq,jenkins,traefik}/values.yaml` (restored upstream)
 - `deploy/kubernetes/helm/{keycloak,postgresql,rabbitmq,jenkins,traefik}/values-k8s.yaml` (new)
 - `deploy/kubernetes/helm/argocd/values.yaml`
-- `deploy/kubernetes/resources/configmaps/*`
+- `deploy/kubernetes/resources/configs/*`
 - `deploy/kubernetes/resources/ingress/*`
 - `deploy/kubernetes/resources/namespaces/*` (sync-wave annotations)
 - `deploy/kubernetes/resources/secrets/*` (templates, README, and local git-ignored payloads)
 - `deploy/kubernetes/k8s/services/*/deployment.yaml`
-- `deploy/kubernetes/k8s/infra/postgres-provision/*`
+- Removed `deploy/kubernetes/k8s/infra/postgres-provision/*`
 - `deploy/kubernetes/legacy/raw-infra/*`
 - `documentation/file-structure.md` (Kubernetes section)
 - `docs/infrastructure-audit-report.md` (this file)

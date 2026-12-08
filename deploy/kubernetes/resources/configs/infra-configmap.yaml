@@ -10,8 +10,8 @@ data:
   POSTGRES_PORT: "5432"
   POSTGRES_ADMIN_USER: postgres
 
-  # Logical databases and login roles owned by the postgres-provision Job.
-  # These are non-secret identifiers; the passwords live in postgresql-secret.
+  # Logical databases and login roles provisioned by Ansible postgres.yml.
+  # These are non-secret identifiers; matching passwords are not stored here.
   PRODUCT_DB_NAME: product_db
   PRODUCT_DB_USER: product_service
   INVENTORY_DB_NAME: inventory_db

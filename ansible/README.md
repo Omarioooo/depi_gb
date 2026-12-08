@@ -71,7 +71,7 @@ ansible/
 | `ansible.cfg` | Defaults for local runs; the default inventory is `inventory/development/inventory.ini`. |
 | `inventory/development/inventory.ini` | `database_servers` and `keycloak_servers` groups, both using `ansible_connection=local`. |
 | `inventory/development/group_vars/database_servers.yml` | Non-sensitive development connection settings (`postgres_host`, `postgres_port`, `postgres_admin_user`, `postgres_default_db`). |
-| `inventory/production/` | Empty scaffolding for a future production inventory. |
+| `inventory/production/` | Production inventory; currently mirrors `inventory/development`, including `inventory.ini`, `group_vars/all.yml`, and `group_vars/database_servers.yml`. |
 | `playbooks/postgres.yml` | Runs the `postgres` role and loads the database Vault file. |
 | `playbooks/keycloak.yml` | Runs the `keycloak` role and loads the Keycloak Vault file. |
 | `roles/postgres/defaults/main.yml` | Service database definitions (`postgres_databases`); overridable per environment. |

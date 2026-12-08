@@ -2,8 +2,9 @@
 # One database and one login role per application service. The Auth Service is
 # Keycloak-only and has no local database.
 # Role and database names are non-secret identifiers. Every password comes from
-# the encrypted vault/database.yml file. The K8s postgres-provision Job uses the
-# same role/database names with the copies in postgresql-secret.
+# the encrypted vault/database.yml file. Kubernetes provisioning runs this role
+# through a temporary localhost port-forward. Matching postgresql-secret and
+# services-secrets copies remain in Kubernetes; no value is changed here.
 postgres_databases:
   - name: auth_db
     owner: auth_service

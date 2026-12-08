@@ -1,7 +1,4 @@
-# GENERATED FILE - DO NOT EDIT.
-# Source of truth: ansible/inventory/development/group_vars/all.yml
-# Regenerate from ansible/:
-#   ansible-playbook -i inventory/development playbooks/render-kubernetes-config.yml
+# Checked-in source of truth; edit this file directly.
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

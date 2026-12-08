@@ -12,20 +12,22 @@ The same per-service database password therefore exists in both namespaces.
 
 ### `postgresql-secret` (`infra`)
 
-Read by the PostgreSQL Helm chart and the `postgres-provision` Job.
+Read by the PostgreSQL Helm chart. Per-service passwords must match their
+`services-secrets` copies and Ansible provisioning sources.
 
 | Key | Consumer |
 | --- | --- |
-| `postgres-password` | Helm chart admin password and Job admin login |
-| `product-db-password` | `postgres-provision` |
-| `inventory-db-password` | `postgres-provision` |
-| `procurement-db-password` | `postgres-provision` |
-| `notification-db-password` | `postgres-provision` |
-| `supplier-db-password` | `postgres-provision` |
-| `keycloak-db-password` | `postgres-provision` |
+| `postgres-password` | Helm chart admin password + matching Ansible admin password |
+| `product-db-password` | `PRODUCT_DB_PASSWORD` + matching Ansible `vault_product_db_password` |
+| `inventory-db-password` | `INVENTORY_DB_PASSWORD` + matching Ansible `vault_inventory_db_password` |
+| `procurement-db-password` | `PROCUREMENT_DB_PASSWORD` + matching Ansible `vault_procurement_db_password` |
+| `notification-db-password` | `NOTIFICATION_DB_PASSWORD` + matching Ansible `vault_notification_db_password` |
+| `supplier-db-password` | `SUPPLIER_DB_PASSWORD` + matching Ansible `vault_supplier_db_password` |
+| `keycloak-db-password` | `keycloak-secret.database-password` + matching Ansible `vault_keycloak_db_password` |
 
-The Job reads the database and role **names** from `infra-configmap`; only the
-passwords are in this Secret.
+Ansible `postgres-provision-with-port-forward` uses encrypted Ansible Vault
+passwords, not payloads copied into Git. Database + role names remain unchanged.
+No PostgreSQL PVCs or data are reset.
 
 ### `keycloak-secret` (`infra`)
 
@@ -60,11 +62,22 @@ Each `*_DB_PASSWORD` must match the corresponding
 
 ### `rabbitmq-secret` (`infra`)
 
+Read by the CloudPirates RabbitMQ chart (`0.21.34`), which mounts it through
+`auth.existingSecret: rabbitmq-secret`.
+
 | Key | Consumer |
 | --- | --- |
-| `rabbitmq-password` | RabbitMQ Helm chart |
+| `password` | RabbitMQ chart (`auth.existingPasswordKey`, `RABBITMQ_DEFAULT_PASS`) |
+| `erlang-cookie` | RabbitMQ chart (`auth.existingErlangCookieKey`, `RABBITMQ_ERLANG_COOKIE`) |
 
-Must match `services-secrets.RABBITMQ_PASSWORD`.
+`password` must match `services-secrets.RABBITMQ_PASSWORD`, and
+`services-secrets.RABBITMQ_USER` must equal the chart username `admin`. The
+`erlang-cookie` must match the cookie of any existing RabbitMQ data/PVC; the
+chart writes it to `/var/lib/rabbitmq/.erlang.cookie` only when that file is
+missing, so a mismatched pre-existing cookie is not overwritten.
+
+The Secret keys only prove the Kubernetes-side contract. They do not prove that
+the `admin` user exists inside an existing broker; verify that separately.
 
 ### `jenkins-admin-secret` (`infra`)
 
