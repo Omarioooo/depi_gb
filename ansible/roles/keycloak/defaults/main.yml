@@ -56,3 +56,13 @@ keycloak_system_admin_email: sys_admin@gmail.com
 # Set keycloak_sync_auth_env to false to skip writing them.
 keycloak_auth_env_file: "{{ playbook_dir }}/../../.env"
 keycloak_sync_auth_env: true
+
+# Optional Kubernetes synchronization for generated client secrets. Only these
+# two existing keys are patched; all other services-secrets keys are preserved.
+keycloak_sync_kubernetes: false
+keycloak_kubectl_executable: kubectl
+keycloak_kubernetes_services_namespace: services
+keycloak_kubernetes_services_secret_name: services-secrets
+keycloak_kubernetes_auth_namespace: services
+keycloak_kubernetes_auth_deployment: auth-service
+keycloak_kubernetes_restart_consumers: true

@@ -1,3 +1,4 @@
+# Checked-in source of truth; edit this file directly.
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

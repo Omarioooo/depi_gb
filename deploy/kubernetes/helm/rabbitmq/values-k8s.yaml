@@ -2,16 +2,30 @@ fullnameOverride: rabbitmq
 
 replicaCount: 1
 
+# The existing Bitnami StatefulSet uses OrderedReady and this field is immutable.
+# With a single replica it behaves the same as the chart default (Parallel), and
+# matching it avoids a delete/recreate of the StatefulSet during migration.
+podManagementPolicy: OrderedReady
+
+image:
+  registry: docker.io
+  repository: rabbitmq
+  tag: "4.4.0-management"
+  imagePullPolicy: IfNotPresent
+
 auth:
   enabled: true
   username: admin
   existingSecret: rabbitmq-secret
-  existingPasswordKey: rabbitmq-password
+  existingPasswordKey: password
+  existingErlangCookieKey: erlang-cookie
 
 persistence:
   enabled: true
   storageClass: standard
   size: 1Gi
+  accessModes:
+    - ReadWriteOnce
 
 service:
   type: ClusterIP
