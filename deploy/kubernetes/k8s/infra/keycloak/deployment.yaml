@@ -43,8 +43,9 @@ spec:
               name: keycloak-secret
               key: database-password
         # Public URL users see; internal callers use keycloak.infra.svc.cluster.local, so discovery must follow the request host.
+        # Reached through kubectl port-forward svc/keycloak 8081:8080.
         - name: KC_HOSTNAME
-          value: http://keycloak.local
+          value: http://localhost:8081
         - name: KC_HOSTNAME_STRICT
           value: "false"
         - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
