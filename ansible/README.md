@@ -131,8 +131,29 @@ The file is not tracked by Git. The secret writes are protected with
 To target a different file, set `keycloak_auth_env_file`.
 
 The role fails instead of creating the file when it is missing. Create it from
-`.env.example` first. For production, write the same values to the platform's
-secret store (for example a Kubernetes Secret) instead of a host file.
+`.env.example` first. `.env` is only for Docker Compose; Kubernetes reads the
+generated secrets from `services/keycloak-client-secrets` instead of a host
+file. For production, prefer External Secrets Operator or another external
+secret store rather than writing a host file.
+
+### Kubernetes synchronization
+
+Set `-e keycloak_sync_kubernetes=true` (or run `make deploy-keycloak`, which
+sets it) to write the generated secrets to a dedicated Kubernetes Secret. This
+role is the only writer; `make prep` does not touch it. `auth-service` is
+restarted only when a value changes.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `keycloak_kubernetes_client_secret_name` | `keycloak-client-secrets` | Secret name in the services namespace. |
+| `keycloak_kubernetes_client_secret_namespace` | `services` | Secret namespace. |
+| `keycloak_kubernetes_auth_namespace` | `services` | Namespace of the consumer Deployment. |
+| `keycloak_kubernetes_auth_deployment` | `auth-service` | Deployment restarted when a secret changes. |
+| `keycloak_kubernetes_restart_consumers` | `true` | Restart the consumer on change. |
+
+The Secret keys are `KEYCLOAK_CLIENT_SECRET` and `KEYCLOAK_ADMIN_CLIENT_SECRET`;
+values are piped to `kubectl` via `stdin`, never printed, and protected with
+`no_log: true`.
 
 ## Prerequisites
 

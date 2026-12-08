@@ -2,7 +2,9 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using FakeItEasy;
+using KeycloakAuthService.Application.Common;
 using KeycloakAuthService.Infrastructure.Keycloak;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -110,7 +112,112 @@ public class KeycloakServiceTests
         Assert.Equal("jane", items[0].Username);
     }
 
+    [Fact]
+    public async Task LoginAsync_reports_invalid_client_credentials()
+    {
+        var payload =
+            """
+            {
+              "error": "unauthorized_client",
+              "error_description": "Invalid client or Invalid client credentials"
+            }
+            """;
+        var service = CreateService(new FixedResponseHandler(HttpStatusCode.Unauthorized, payload));
+
+        var exception = await Assert.ThrowsAsync<KeycloakException>(
+            () => service.LoginAsync("jane", "Password_123!"));
+
+        // Client authentication failure is not a user credential failure and
+        // not a disabled-grant problem.
+        Assert.Contains("client credentials", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("direct access", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task LoginAsync_reports_disabled_direct_access_grant()
+    {
+        var payload =
+            """
+            {
+              "error": "unauthorized_client",
+              "error_description": "Client not allowed for direct access grants"
+            }
+            """;
+        var service = CreateService(new FixedResponseHandler(HttpStatusCode.BadRequest, payload));
+
+        var exception = await Assert.ThrowsAsync<KeycloakException>(
+            () => service.LoginAsync("jane", "Password_123!"));
+
+        Assert.Contains("Direct access grant", exception.Message);
+        Assert.DoesNotContain("client credentials", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task LoginAsync_reports_invalid_username_or_password_on_invalid_grant()
+    {
+        var payload =
+            """
+            {
+              "error": "invalid_grant",
+              "error_description": "Invalid user credentials"
+            }
+            """;
+        var service = CreateService(new FixedResponseHandler(HttpStatusCode.Unauthorized, payload));
+
+        var exception = await Assert.ThrowsAsync<UnauthorizedException>(
+            () => service.LoginAsync("jane", "wrong"));
+
+        Assert.Equal("Invalid username or password.", exception.Message);
+    }
+
+    [Fact]
+    public async Task LoginAsync_does_not_surface_raw_error_bodies()
+    {
+        var payload =
+            """
+            {
+              "error": "unauthorized_client",
+              "error_description": "Invalid client or Invalid client credentials",
+              "access_token": "SHOULD_NOT_LEAK_TOKEN"
+            }
+            """;
+        var service = CreateService(new FixedResponseHandler(HttpStatusCode.Unauthorized, payload));
+
+        var exception = await Assert.ThrowsAsync<KeycloakException>(
+            () => service.LoginAsync("jane", "Password_123!"));
+
+        Assert.DoesNotContain("SHOULD_NOT_LEAK_TOKEN", exception.Message);
+    }
+
+    [Fact]
+    public async Task LoginAsync_does_not_log_raw_error_bodies()
+    {
+        var payload =
+            """
+            {
+              "error": "unauthorized_client",
+              "error_description": "Invalid client or Invalid client credentials",
+              "access_token": "SHOULD_NOT_LEAK_TOKEN",
+              "refresh_token": "SHOULD_NOT_LEAK_REFRESH"
+            }
+            """;
+        var logger = new CapturingLogger();
+        var service = CreateService(new FixedResponseHandler(HttpStatusCode.Unauthorized, payload), logger);
+
+        await Assert.ThrowsAsync<KeycloakException>(() => service.LoginAsync("jane", "Password_123!"));
+
+        var log = string.Join("\n", logger.Messages);
+        Assert.DoesNotContain("SHOULD_NOT_LEAK_TOKEN", log);
+        Assert.DoesNotContain("SHOULD_NOT_LEAK_REFRESH", log);
+        // Only OAuth error fields, not the raw body, are logged.
+        Assert.Contains("unauthorized_client", log);
+        Assert.Contains("Invalid client or Invalid client credentials", log);
+    }
+
     private static KeycloakService CreateService(HttpMessageHandler handler)
+        => CreateService(handler, NullLogger<KeycloakService>.Instance);
+
+    private static KeycloakService CreateService(HttpMessageHandler handler, ILogger<KeycloakService> logger)
     {
         var tokenProvider = A.Fake<IKeycloakAdminTokenProvider>();
         A.CallTo(() => tokenProvider.GetAccessTokenAsync(A<CancellationToken>._))
@@ -131,7 +238,24 @@ public class KeycloakServiceTests
             new StubHttpClientFactory(handler),
             tokenProvider,
             options,
-            NullLogger<KeycloakService>.Instance);
+            logger);
+    }
+
+    private sealed class CapturingLogger : ILogger<KeycloakService>
+    {
+        public List<string> Messages { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
     }
 
     private sealed class StubHttpClientFactory : IHttpClientFactory

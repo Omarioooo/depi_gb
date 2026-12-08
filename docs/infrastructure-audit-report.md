@@ -1,5 +1,13 @@
 # Infrastructure audit report
 
+> **Historical document.** This report describes the repository as it was on
+> 2026-12-07 and contains paths and commands that have since changed. For the
+> current deployment model use [`deploy/README.md`](../deploy/README.md) and
+> [`deploy/kubernetes/README.md`](../deploy/kubernetes/README.md). In particular,
+> Ingress manifests now live in per-owner directories under
+> `deploy/kubernetes/resources/ingress/`, and the retired raw infrastructure
+> manifests are under `deploy/kubernetes/legacy/raw-infra/`.
+
 **Date:** 2026-12-07  
 **Branch:** `infra`  
 **Scope:** Kubernetes manifests, Helm values, Argo CD, Ansible provisioning, secrets, ingress, and environment configuration.  
