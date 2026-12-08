@@ -56,17 +56,17 @@
       ansible.builtin.assert:
         that:
           - kubernetes_domain != 'local'
-          - kubernetes_app_hostname != 'app.local'
-          - kubernetes_keycloak_hostname != 'keycloak.local'
-          - kubernetes_jenkins_hostname != 'jenkins.local'
-          - kubernetes_rabbitmq_hostname != 'rabbitmq.local'
-          - kubernetes_argocd_hostname != 'argocd.local'
-          - kubernetes_app_url != 'http://app.local'
-          - kubernetes_keycloak_url != 'http://keycloak.local'
-          - kubernetes_keycloak_issuer != 'http://keycloak.local/realms/inventory-realm'
-          - kubernetes_jenkins_url != 'http://jenkins.local'
-          - kubernetes_rabbitmq_url != 'http://rabbitmq.local'
-          - kubernetes_argocd_url != 'http://argocd.local'
+          - kubernetes_app_hostname != 'app.localhost'
+          - kubernetes_keycloak_hostname != 'keycloak.localhost'
+          - kubernetes_jenkins_hostname != 'jenkins.localhost'
+          - kubernetes_rabbitmq_hostname != 'rabbitmq.localhost'
+          - kubernetes_argocd_hostname != 'argocd.localhost'
+          - kubernetes_app_url != 'http://app.localhost'
+          - kubernetes_keycloak_url != 'http://keycloak.localhost'
+          - kubernetes_keycloak_issuer != 'http://keycloak.localhost/realms/inventory-realm'
+          - kubernetes_jenkins_url != 'http://jenkins.localhost'
+          - kubernetes_rabbitmq_url != 'http://rabbitmq.localhost'
+          - kubernetes_argocd_url != 'http://argocd.localhost'
         fail_msg: >-
           Staging and production rendering must not contain development-local
           scheme, domain, hostname, URL, or issuer values.
@@ -103,19 +103,19 @@
         that:
           - kubernetes_scheme == 'http'
           - kubernetes_domain == 'local'
-          - kubernetes_app_hostname == 'app.local'
-          - kubernetes_keycloak_hostname == 'keycloak.local'
-          - kubernetes_keycloak_url == 'http://keycloak.local'
-          - kubernetes_keycloak_issuer == 'http://keycloak.local/realms/inventory-realm'
-          - kubernetes_jenkins_hostname == 'jenkins.local'
-          - kubernetes_jenkins_url == 'http://jenkins.local'
-          - kubernetes_rabbitmq_hostname == 'rabbitmq.local'
-          - kubernetes_argocd_hostname == 'argocd.local'
-          - kubernetes_argocd_url == 'http://argocd.local'
+          - kubernetes_app_hostname == 'app.localhost'
+          - kubernetes_keycloak_hostname == 'keycloak.localhost'
+          - kubernetes_keycloak_url == 'http://keycloak.localhost'
+          - kubernetes_keycloak_issuer == 'http://keycloak.localhost/realms/inventory-realm'
+          - kubernetes_jenkins_hostname == 'jenkins.localhost'
+          - kubernetes_jenkins_url == 'http://jenkins.localhost'
+          - kubernetes_rabbitmq_hostname == 'rabbitmq.localhost'
+          - kubernetes_argocd_hostname == 'argocd.localhost'
+          - kubernetes_argocd_url == 'http://argocd.localhost'
           - not kubernetes_redirect_http_to_https
         fail_msg: >-
-          Development rendering must retain app.local, keycloak.local,
-          jenkins.local, rabbitmq.local, argocd.local, HTTP, and no
+          Development rendering must retain app.localhost, keycloak.localhost,
+          jenkins.localhost, rabbitmq.localhost, argocd.localhost, HTTP, and no
           HTTP-to-HTTPS redirect.
 
   tasks:

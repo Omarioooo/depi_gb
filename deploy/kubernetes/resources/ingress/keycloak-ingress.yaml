@@ -13,7 +13,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: keycloak.local
+    - host: keycloak.localhost
       http:
         paths:
           - path: /

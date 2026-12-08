@@ -34,7 +34,7 @@ externalDatabase:
 
 extraEnvVars:
   - name: KC_HOSTNAME
-    value: http://keycloak.local
+    value: http://keycloak.localhost
   - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
     value: "true"
 

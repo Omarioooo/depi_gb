@@ -24,22 +24,22 @@ spec:
   project: default
   sources:
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: infra
+      targetRevision: backup-shal
       path: deploy/kubernetes/resources/namespaces
       directory: { recurse: true }
 
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: infra
+      targetRevision: backup-shal
       path: deploy/kubernetes/resources/configs
       directory: { recurse: true }
 
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: infra
+      targetRevision: backup-shal
       path: deploy/kubernetes/k8s
       directory: { recurse: true }
 
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: infra
+      targetRevision: backup-shal
       path: deploy/kubernetes/resources/ingress
       directory: { recurse: true }
   destination:
