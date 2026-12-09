@@ -509,7 +509,7 @@ Secret stale. `ansible.cfg` is found from the current directory, so run from `an
 [`ansible/README.md`](ansible/README.md).
 
 The Auth Service HTTP API (register, login, refresh, logout) is documented in the archived
-[`docs/auth-service-api.md`](docs/auth-service-api.md). That file predates the gateway, so treat its architecture
+[`documentation/auth-service-api.md`](documentation/auth-service-api.md). That file predates the gateway, so treat its architecture
 section as historical.
 
 ---
@@ -636,7 +636,7 @@ These were found while writing this document. They are listed so nobody trusts a
 7. **No automated tests for Product**, and no Kaniko cache, so every image build downloads the base images again.
 8. **TLS is off** everywhere on the local cluster.
 9. The root README used to contain Auth Service API documentation that described an earlier phase; it was moved to
-   `docs/auth-service-api.md`.
+   `documentation/auth-service-api.md`.
 
 ---
 
@@ -658,8 +658,7 @@ ci/Jenkinsfile                  the CI pipeline
 ansible/                        playbooks, roles, inventories, Vault files, vendored collections
 scripts/                        backup-db.sh, check-kubernetes-secrets.sh, check-kubernetes-source.py, verify-deployment.py
 terraform/                      AWS EKS design and bootstrap state stack
-documentation/                  requirements, project notes, diagrams (drawio)
-docs/                           infrastructure audit report and the archived Auth Service API notes
+documentation/                  all docs: requirements, project notes, diagrams (drawio), infrastructure audit, auth API notes
 Makefile                        all deployment, verification and check targets
 ```
 
@@ -670,5 +669,5 @@ Further reading:
 - [`deploy/kubernetes/resources/ingress/README.md`](deploy/kubernetes/resources/ingress/README.md): Ingress ownership and TLS.
 - [`ansible/README.md`](ansible/README.md): Ansible layout, variables, Vault, playbooks.
 - [`terraform/README.md`](terraform/README.md): AWS stack.
-- [`documentation/`](documentation): requirements and diagrams.
-- [`docs/infrastructure-audit-report.md`](docs/infrastructure-audit-report.md): findings from an earlier infrastructure audit.
+- [`documentation/`](documentation): requirements, diagrams, audit report and Auth API notes.
+- [`documentation/infrastructure-audit-report.md`](documentation/infrastructure-audit-report.md): findings from an earlier infrastructure audit.

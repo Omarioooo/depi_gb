@@ -64,7 +64,7 @@ deploy/kubernetes/resources/  namespaces, ConfigMaps, Ingress objects, secret te
 deploy/kubernetes/legacy/     retired raw manifests; reference only, never applied
 deploy/argocd/                Argo CD Application for the application manifests
 ansible/                      server configuration, including the Keycloak realm
-documentation/                this folder
+documentation/                this folder (requirements, diagrams, audit report, Auth API notes, infographic)
 ```
 
 ## Run it
