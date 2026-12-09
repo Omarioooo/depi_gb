@@ -1,7 +1,18 @@
+
 kube-prometheus-stack:
   grafana:
     ingress:
-      enabled: false
+      enabled: true
+      ingressClassName: traefik
+      annotations:
+        traefik.ingress.kubernetes.io/router.entrypoints: web
+      hosts:
+        - grafana.local
+      path: /
+      pathType: Prefix
+      tls: []
+    service:
+      type: ClusterIP
     sidecar:
       dashboards:
         enabled: true
@@ -11,10 +22,54 @@ kube-prometheus-stack:
 
   prometheus:
     ingress:
-      enabled: false
+      enabled: true
+      ingressClassName: traefik
+      annotations:
+        traefik.ingress.kubernetes.io/router.entrypoints: web
+        traefik.ingress.kubernetes.io/router.middlewares: '{{ .Release.Namespace }}-{{ .Release.Name }}-basic-auth@kubernetescrd'
+      hosts:
+        - prometheus.local
+      paths:
+        - /
+      pathType: Prefix
+      servicePort: 9090
+      tls: []
+    service:
+      type: ClusterIP
     prometheusSpec:
       retention: 7d
 
   alertmanager:
+    enabled: true
+    alertmanagerSpec:
+      secrets:
+        - alertmanager-telegram-secret
+    config:
+      route:
+        receiver: telegram
+      receivers:
+        - name: "null"
+        - name: telegram
+          telegram_configs:
+            - bot_token_file: /etc/alertmanager/secrets/alertmanager-telegram-secret/bot-token
+              chat_id_file: /etc/alertmanager/secrets/alertmanager-telegram-secret/chat-id
+              send_resolved: true
     ingress:
-      enabled: false
+      enabled: true
+      ingressClassName: traefik
+      annotations:
+        traefik.ingress.kubernetes.io/router.entrypoints: web
+        traefik.ingress.kubernetes.io/router.middlewares: '{{ .Release.Namespace }}-{{ .Release.Name }}-basic-auth@kubernetescrd'
+      hosts:
+        - alertmanager.local
+      paths:
+        - /
+      pathType: Prefix
+      servicePort: 9093
+      tls: []
+    service:
+      type: ClusterIP
+
+# Credentials are supplied securely through Makefile --set-file.
+basicAuth:
+  users: ""

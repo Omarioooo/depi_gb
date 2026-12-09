@@ -49,8 +49,13 @@ BACKEND_SERVICES := \
 	procurement-service \
 	notification-service
 
-MONITORING_RELEASE ?= depi-monitoring
+MONITORING_RELEASE ?= monitoring
 MONITORING_NAMESPACE ?= monitoring
+# htpasswd payload for the Traefik BasicAuth protecting Prometheus and
+# Alertmanager. It holds credential hashes, is git-ignored, and is passed to
+# Helm with --set-file. Override the path with MONITORING_BASIC_AUTH_FILE.
+MONITORING_BASIC_AUTH_FILE ?= $(SECRETS_DIR)/monitoring-basic-auth.htpasswd
+MONITORING_BASIC_AUTH_USER ?= admin
 
 .PHONY: help
 .PHONY: check check-tools check-helm check-ansible-syntax check-ansible-lint
@@ -61,6 +66,7 @@ MONITORING_NAMESPACE ?= monitoring
 .PHONY: postgres postgres-wait postgres-provision postgres-provision-with-port-forward
 .PHONY: rabbitmq rabbitmq-wait keycloak keycloak-wait keycloak-realm keycloak-realm-with-port-forward
 .PHONY: jenkins jenkins-wait monitoring monitoring-deps
+.PHONY: require-monitoring-auth monitoring-basic-auth
 .PHONY: require-traefik require-postgres require-rabbitmq require-keycloak require-keycloak-secrets
 .PHONY: apply-backend apply-gateway gateway-wait apply-rabbitmq-ingress apply-keycloak-ingress
 .PHONY: apply-jenkins-ingress apply-services-ingress apply-argocd-app apply-argocd-ingress
@@ -81,13 +87,18 @@ help:
 	@echo "  make deploy-db          PostgreSQL + Ansible database/user provisioning"
 	@echo "  make deploy-rabbitmq    RabbitMQ + management Ingress"
 	@echo "  make deploy-keycloak    Keycloak + realm/clients + Ingress (needs PostgreSQL)"
-	@echo "  make deploy-platform    Backend, frontend, gateway, Ingress, monitoring"
+	@echo "  make deploy-platform    Backend, frontend, gateway, Ingress"
 	@echo "  make deploy-jenkins     Jenkins + Ingress (never part of deploy-all)"
 	@echo "  make deploy-argocd      Argo CD + Application + Ingress (never part of deploy-all)"
+	@echo "  make deploy-monitoring  Monitoring stack (never part of deploy-all)"
+	@echo "  make monitoring-basic-auth  Create the required monitoring BasicAuth file (0600)"
+	@echo ""
+	@echo "Monitoring needs a git-ignored htpasswd file (default below)."
+	@echo "  MONITORING_BASIC_AUTH_FILE=$(MONITORING_BASIC_AUTH_FILE)"
 	@echo ""
 	@echo "Platform sub-targets:"
 	@echo "  make deploy-backend  make deploy-frontend  make deploy-gateway"
-	@echo "  make deploy-ingress  make deploy-monitoring"
+	@echo "  make deploy-ingress"
 	@echo ""
 	@echo "Verification (read-only):"
 	@echo "  make verify             Everything deploy-all installs"
@@ -140,7 +151,13 @@ check-helm:
 	charts=(traefik argocd postgresql rabbitmq keycloak jenkins monitoring)
 	for chart in "$${charts[@]}"; do
 		if [ "$$chart" = argocd ]; then values="values.yaml"; else values="values-k8s.yaml"; fi
-		$(HELM) lint "$(K8S_DIR)/helm/$$chart" -f "$(K8S_DIR)/helm/$$chart/$$values"
+		if [ "$$chart" = monitoring ]; then
+			# BasicAuth users are required at install time and are never committed.
+			# A non-secret placeholder is enough for lint/template rendering.
+			$(HELM) lint "$(K8S_DIR)/helm/$$chart" -f "$(K8S_DIR)/helm/$$chart/$$values" --set basicAuth.users=lint-only
+		else
+			$(HELM) lint "$(K8S_DIR)/helm/$$chart" -f "$(K8S_DIR)/helm/$$chart/$$values"
+		fi
 	done
 	$(HELM) template traefik "$(K8S_DIR)/helm/traefik" -n traefik -f "$(K8S_DIR)/helm/traefik/values-k8s.yaml" >/dev/null
 	$(HELM) template argocd "$(K8S_DIR)/helm/argocd" -n argocd -f "$(K8S_DIR)/helm/argocd/values.yaml" >/dev/null
@@ -148,7 +165,7 @@ check-helm:
 	$(HELM) template rabbitmq "$(K8S_DIR)/helm/rabbitmq" -n infra -f "$(K8S_DIR)/helm/rabbitmq/values-k8s.yaml" >/dev/null
 	$(HELM) template keycloak "$(K8S_DIR)/helm/keycloak" -n infra -f "$(K8S_DIR)/helm/keycloak/values-k8s.yaml" >/dev/null
 	$(HELM) template jenkins "$(K8S_DIR)/helm/jenkins" -n infra -f "$(K8S_DIR)/helm/jenkins/values-k8s.yaml" >/dev/null
-	$(HELM) template depi-monitoring "$(K8S_DIR)/helm/monitoring" -n monitoring -f "$(K8S_DIR)/helm/monitoring/values-k8s.yaml" >/dev/null
+	$(HELM) template monitoring "$(K8S_DIR)/helm/monitoring" -n monitoring -f "$(K8S_DIR)/helm/monitoring/values-k8s.yaml" --set basicAuth.users=lint-only >/dev/null
 
 check-ansible-syntax:
 	@cd "$(ANSIBLE_DIR)"
@@ -224,6 +241,7 @@ check-required-paths:
 	need_file "$$k8s/helm/monitoring/Chart.yaml"
 	need_file "$$k8s/helm/monitoring/values-k8s.yaml"
 	need_dir "$$k8s/resources/namespaces"
+	need_file "$$k8s/resources/namespaces/monitoring.yaml"
 	need_dir "$(SECRETS_DIR)"
 	need_dir "$(CONFIGS_DIR)"
 	need_dir "$(INGRESS_DIR)/services"
@@ -574,9 +592,43 @@ jenkins-wait:
 monitoring-deps:
 	@$(HELM) dependency build "$(K8S_DIR)/helm/monitoring"
 
-monitoring: monitoring-deps
+# The htpasswd payload is a credential. It is passed to Helm with --set-file
+# and is never committed. Static checks render with a placeholder instead.
+require-monitoring-auth:
+	@if [ ! -f "$(MONITORING_BASIC_AUTH_FILE)" ]; then \
+		echo "error: BasicAuth file not found: $(MONITORING_BASIC_AUTH_FILE)" >&2; \
+		echo "create it once with: make monitoring-basic-auth" >&2; \
+		echo "or set MONITORING_BASIC_AUTH_FILE=/path/to/htpasswd" >&2; \
+		exit 1; \
+	fi
+	if [ ! -s "$(MONITORING_BASIC_AUTH_FILE)" ]; then \
+		echo "error: BasicAuth file is empty: $(MONITORING_BASIC_AUTH_FILE)" >&2; \
+		exit 1; \
+	fi
+	if [ ! -r "$(MONITORING_BASIC_AUTH_FILE)" ]; then \
+		echo "error: BasicAuth file is not readable: $(MONITORING_BASIC_AUTH_FILE)" >&2; \
+		exit 1; \
+	fi
+
+# Creates the git-ignored htpasswd file once. It never overwrites existing
+# credentials; delete the file explicitly to rotate.
+monitoring-basic-auth:
+	@if [ -e "$(MONITORING_BASIC_AUTH_FILE)" ]; then \
+		echo "BasicAuth file already exists: $(MONITORING_BASIC_AUTH_FILE)"; \
+		echo "delete it explicitly to rotate credentials, then rerun this target."; \
+		exit 0; \
+	fi
+	command -v htpasswd >/dev/null || { echo "error: htpasswd not found (install apache2-utils or httpd-tools)" >&2; exit 1; }
+	mkdir -p "$(dir $(MONITORING_BASIC_AUTH_FILE))"
+	umask 077
+	htpasswd -nB "$(MONITORING_BASIC_AUTH_USER)" > "$(MONITORING_BASIC_AUTH_FILE)"
+	chmod 600 "$(MONITORING_BASIC_AUTH_FILE)"
+	echo "Wrote $(MONITORING_BASIC_AUTH_FILE) (mode 0600). Hashes only; never commit it."
+
+monitoring: require-monitoring-auth monitoring-deps
 	@$(HELM) upgrade --install "$(MONITORING_RELEASE)" "$(K8S_DIR)/helm/monitoring" \
 		-n "$(MONITORING_NAMESPACE)" -f "$(K8S_DIR)/helm/monitoring/values-k8s.yaml" \
+		--set-file basicAuth.users="$(MONITORING_BASIC_AUTH_FILE)" \
 		--wait --timeout 10m
 
 # ---------------------------------------------------------------------------
@@ -667,7 +719,6 @@ deploy-platform: ensure-prep require-traefik require-postgres require-rabbitmq r
 	@$(MAKE) deploy-gateway PREPARED=1
 	@$(MAKE) deploy-frontend PREPARED=1
 	@$(MAKE) deploy-ingress PREPARED=1
-	@$(MAKE) deploy-monitoring PREPARED=1
 	@$(MAKE) verify-platform
 
 deploy-backend: ensure-prep
@@ -686,7 +737,7 @@ deploy-frontend:
 deploy-ingress: ensure-prep require-traefik
 	@$(MAKE) apply-services-ingress
 
-deploy-monitoring: ensure-prep
+deploy-monitoring: require-monitoring-auth ensure-prep require-traefik
 	@$(MAKE) monitoring
 	@$(MAKE) verify-monitoring
 
@@ -710,7 +761,7 @@ deploy-argocd: ensure-prep require-traefik
 
 # Deploys only what the application needs: preparation, ingress controller,
 # database, RabbitMQ, Keycloak, then the platform (backend, gateway, frontend,
-# Ingress, monitoring). Jenkins and Argo CD are intentionally excluded.
+# Ingress). Jenkins, Argo CD, and monitoring are intentionally excluded.
 deploy-all:
 	@$(MAKE) prep
 	@$(MAKE) deploy-traefik PREPARED=1

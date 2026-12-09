@@ -1,27 +1,37 @@
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
-  name: depi-gb-backend
+  name: smart-inventory-alerts
   namespace: {{ .Release.Namespace }}
   labels:
-    release: {{ .Release.Name | quote }}
+    release: {{ .Release.Name }}
 spec:
   groups:
-    - name: depi-gb-backend
+    - name: smart-inventory-kubernetes
       rules:
-        - alert: DepiBackendServiceDown
-          expr: max by (namespace, service) (up{job="depi-gb-backend"} or on (namespace, service) (0 * kube_service_info{namespace="services",service=~"(auth|inventory|notification|procurement|product|reporting|supplier)-service"})) == 0
-          for: 5m
+        - alert: PodCrashLooping
+          expr: |
+            max_over_time(
+              kube_pod_container_status_waiting_reason{
+                reason="CrashLoopBackOff"
+              }[5m]
+            ) >= 1
+          for: 1m
           labels:
-            severity: warning
+            severity: critical
           annotations:
-            summary: {{ "Metrics unavailable for {{ $labels.service }}" | quote }}
-            description: "Prometheus has had no successful scrape for this service for 5 minutes. Check the pods, service endpoints, and /metrics."
-        - alert: DepiBackendDiscoveryMissing
-          expr: absent(up{job="depi-gb-backend"})
-          for: 5m
+            summary: "Pod is CrashLooping"
+            description: "A container is repeatedly failing to start."
+
+        - alert: NodeNotReady
+          expr: |
+            kube_node_status_condition{
+              condition="Ready",
+              status="true"
+            } == 0
+          for: 2m
           labels:
-            severity: warning
+            severity: critical
           annotations:
-            summary: "DEPI backend scrape targets are missing"
-            description: "Check the application namespace, the ServiceMonitor selector, and Prometheus service discovery."
+            summary: "Node is not ready"
+            description: "A Kubernetes node is not ready."

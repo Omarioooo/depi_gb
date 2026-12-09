@@ -1,11 +1,12 @@
+# Checked-in source of truth; edit this file directly.
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: keycloak
-  annotations:
-    argocd.argoproj.io/sync-wave: "2"
   namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
 spec:
   ingressClassName: traefik
   rules:

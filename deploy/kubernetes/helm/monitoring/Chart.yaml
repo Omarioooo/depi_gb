@@ -1,5 +1,5 @@
 apiVersion: v2
-name: depi-monitoring
+name: monitoring
 description: Prometheus, Grafana and alerting for the DEPI inventory system
 type: application
 version: 0.1.0

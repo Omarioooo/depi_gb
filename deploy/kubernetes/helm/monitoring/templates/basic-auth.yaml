@@ -1,0 +1,36 @@
+{{- /*
+Traefik BasicAuth for Prometheus and Alertmanager.
+
+The htpasswd payload is supplied at install time and is never committed to Git.
+The chart fails closed when it is missing instead of deploying a default
+credential:
+
+  htpasswd -nB admin > /tmp/monitoring-auth
+  helm upgrade --install monitoring ... --set-file basicAuth.users=/tmp/monitoring-auth
+*/ -}}
+{{- $basicAuth := .Values.basicAuth | default dict -}}
+{{- $users := required "basicAuth.users is required: provide htpasswd entries with --set-file basicAuth.users=<file>" (default "" $basicAuth.users) -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-basic-auth
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: monitoring
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+type: Opaque
+stringData:
+  users: |
+{{ $users | indent 4 }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ .Release.Name }}-basic-auth
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: monitoring
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  basicAuth:
+    secret: {{ .Release.Name }}-basic-auth

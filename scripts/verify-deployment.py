@@ -37,7 +37,7 @@ POSTGRES_DATABASES = {
     "keycloak_db": "keycloak_service",
 }
 
-MONITORING_RELEASE = "depi-monitoring"
+MONITORING_RELEASE = "monitoring"
 MONITORING_NAMESPACE = "monitoring"
 SERVICE_MONITOR = "depi-gb-backend"
 
@@ -642,7 +642,8 @@ def verify_platform() -> None:
         ok("gateway serves the frontend at /")
 
     check_ingress_file(INGRESS_DIR / "services/gateway-ingress.yaml")
-    check_monitoring()
+    # Monitoring is optional and installed by `make deploy-monitoring`, not by
+    # `deploy-all`. Verify it explicitly with `make verify-monitoring`.
 
 
 def main() -> int:

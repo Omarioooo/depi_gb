@@ -1,6 +1,6 @@
 fullnameOverride: keycloak
 
-replicaCount: 1
+production: true
 
 auth:
   adminUser: admin
@@ -22,7 +22,7 @@ containerPorts:
 ingress:
   enabled: false
 
-persistence:
+postgresql:
   enabled: false
 
 externalDatabase:

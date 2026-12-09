@@ -13,7 +13,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: app.localhost
+    - host: app.local
       http:
         paths:
           - path: /

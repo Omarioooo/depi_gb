@@ -86,15 +86,21 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
    `mmshalll/depi-gb:<service>-<commit hash>` (`git rev-parse --short HEAD`),
    `docker push` it, and change the tag in that service's Deployment under
    `deploy/kubernetes/k8s/`.
-2. Run `make deploy-all`. It prepares namespaces/Secrets/ConfigMaps, then
+2. Run `make deploy-all`. It prepares namespaces/Secrets/both ConfigMaps, then
    installs Traefik, PostgreSQL (with Ansible database/role provisioning),
    RabbitMQ, Keycloak (with the Ansible realm/clients), and the platform
-   (backend, gateway, frontend, application Ingress, monitoring). It does not
-   install Jenkins or Argo CD; use `make deploy-jenkins` and
-   `make deploy-argocd` separately. See [deploy/README.md](../deploy/README.md).
-3. Argo CD, once installed, converges the application Deployments/Services from
-   the pushed `infra` branch. It never manages Ingress or the Helm-owned
-   infrastructure; every Ingress is applied by its owning Makefile target.
+   (backend, gateway, frontend, application Ingress). It is idempotent and
+   applies the application manifests directly; it does not install Jenkins,
+   Argo CD, or monitoring. Use `make deploy-jenkins`, `make deploy-argocd`, and
+   `make deploy-monitoring` separately. Monitoring also needs the git-ignored
+   BasicAuth file created once with `make monitoring-basic-auth`; override its
+   path with `MONITORING_BASIC_AUTH_FILE`. See
+   [deploy/kubernetes/README.md](../deploy/kubernetes/README.md).
+3. Argo CD is optional. Once installed with `make deploy-argocd`, it converges
+   the application Deployments, Services, and application Ingress from the
+   pushed `infra` branch. Makefile/Helm/Ansible keep namespaces, Secrets, both
+   ConfigMaps, infrastructure Ingress, every Helm release, and the
+   Ansible-provisioned resources.
 4. Reach Traefik through its LoadBalancer or `kubectl port-forward`. The
    committed hosts are `*.local` and the routes are plain HTTP; add a TLS
    Secret and `tls` blocks before exposing them externally.
@@ -105,7 +111,7 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 |---|---|
 | Services, dashboard, gateway | Done; every service has `/health` and `/metrics` |
 | Docker Compose stack | Done |
-| Kubernetes manifests and Helm charts | Written; `make deploy-all` applies the application manifests after the Helm infrastructure |
+| Kubernetes manifests and Helm charts | Written; `make deploy-all` applies the application manifests after the Helm infrastructure; Argo CD can converge them from `infra` when installed |
 | Images | Built and pushed by hand to Docker Hub (`mmshalll/depi-gb`); the manifests pull them. A new version needs a new tag in git for Argo CD to roll it out |
 | CI/CD | Jenkins is installed separately by `make deploy-jenkins`; the pipeline is in `ci/Jenkinsfile` |
 | Prometheus and Grafana | Helm deployment, application and cluster dashboards, and alert rules are available. See the [monitoring runbook](../deploy/kubernetes/helm/monitoring/README.md) for installation and verification. |

@@ -279,6 +279,8 @@ deploy/secrets/*
 #--------------------------------------------------------------------------
 deploy/kubernetes/resources/secrets/*.yaml
 deploy/kubernetes/resources/secrets/*.yml
+# htpasswd payload for the monitoring Traefik BasicAuth (hashes are credentials).
+deploy/kubernetes/resources/secrets/*.htpasswd
 !deploy/kubernetes/resources/secrets/*.example.yaml
 !deploy/kubernetes/resources/secrets/*.example.yml
 
@@ -288,3 +290,6 @@ deploy/kubernetes/resources/secrets/rabbitmq-secret.yaml
 deploy/kubernetes/resources/secrets/keycloak-secret.yaml
 deploy/kubernetes/resources/secrets/jenkins-admin-secret.yaml
 deploy/kubernetes/resources/secrets/services-secrets.yaml
+
+# HTTPS local certs
+deploy/kubernetes/resources/certs
