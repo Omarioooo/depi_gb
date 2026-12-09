@@ -1149,7 +1149,7 @@ can override either value.
 an issued access token before using protected endpoints.
 
 Docker Compose does not create databases or roles; they are provisioned by the
-Ansible `postgres` role or the Kubernetes `postgres-provision` Job. This service
+Ansible `postgres` role or `postgres-provision-with-port-forward`. This service
 needs no database: Keycloak keeps its own PostgreSQL database, and the other
 services keep their own databases.
 

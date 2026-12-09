@@ -9,7 +9,7 @@ kubernetes_allowed_environments:
   - production
 
 kubernetes_scheme: http
-kubernetes_domain: localhost
+kubernetes_domain: local
 
 kubernetes_app_hostname: app.{{ kubernetes_domain }}
 kubernetes_keycloak_hostname: keycloak.{{ kubernetes_domain }}

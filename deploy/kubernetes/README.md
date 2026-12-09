@@ -1,24 +1,38 @@
 # Kubernetes deployment
 
 This directory is the only Kubernetes deployment definition. The raw manifests
-under `deploy/k8s/` and `deploy/helm/` are deleted; `legacy/raw-infra/` is
-reference material and is never applied.
+under `deploy/kubernetes/legacy/raw-infra/` are reference material and are never
+applied by `make` or by Argo CD. See [`../README.md`](../README.md) for the
+deployment runbook and target reference.
 
 ## Authoritative deployment method
 
-| Component | Method | Namespace | Release / objects |
+| Component | Method | Namespace | Owner / target |
 | --- | --- | --- | --- |
-| Traefik | Helm (`helm/traefik`) | `traefik` | release `traefik` |
-| Argo CD | Helm (`helm/argocd`, wrapper around argo-cd 8.3.1) | `argocd` | release `argocd` |
-| PostgreSQL | Helm (`helm/postgresql`, chart 18.12.32) | `infra` | release `postgresql` |
-| PostgreSQL databases/roles | Kubernetes Job (`k8s/infra/postgres-provision/`) | `infra` | `postgres-provision` |
-| RabbitMQ | Helm (`helm/rabbitmq`, chart 16.0.14) | `infra` | release `rabbitmq` |
-| Keycloak | Helm (`helm/keycloak`, chart 25.2.0) | `infra` | release `keycloak` |
-| Jenkins | Helm (`helm/jenkins`, chart 5.14.10) | `infra` | release `jenkins` |
-| Prometheus, Grafana, Alertmanager | Helm (`helm/monitoring`, kube-prometheus-stack 94.5.0) | `monitoring` | release `depi-monitoring` |
-| Application services + gateway | Raw manifests (`k8s/`), synced by Argo CD | `services` | Deployments/Services |
-| ConfigMaps and namespaces | Raw manifests (`resources/`) | `services`, `infra` | see files |
-| Ingress | Raw manifests (`resources/ingress/`) | per backend | Traefik `Ingress` objects |
+| Traefik | Helm (`helm/traefik`) | `traefik` | `make deploy-traefik` |
+| Argo CD | Helm (`helm/argocd`, wrapper around argo-cd 8.3.1) | `argocd` | `make deploy-argocd` |
+| PostgreSQL | Helm (`helm/postgresql`, chart 18.12.32) | `infra` | `make deploy-db` |
+| PostgreSQL databases/roles | Ansible (`ansible/playbooks/postgres.yml`, temporary `kubectl port-forward`) | `infra` | `make deploy-db` |
+| RabbitMQ | Helm (`helm/rabbitmq`, CloudPirates chart 0.21.34) | `infra` | `make deploy-rabbitmq` |
+| Keycloak | Helm (`helm/keycloak`, chart 25.2.0) | `infra` | `make deploy-keycloak` |
+| Jenkins | Helm (`helm/jenkins`, chart 5.14.10) | `infra` | `make deploy-jenkins` |
+| Prometheus, Grafana, Alertmanager | Helm (`helm/monitoring`, release `monitoring`, kube-prometheus-stack 94.5.0) | `monitoring` | `make deploy-monitoring` |
+| Application services + gateway | Raw manifests (`k8s/services`, `k8s/gateway`) | `services` | `make deploy-platform` (Argo CD tracks the same files when installed) |
+| Application Ingress | Raw manifest (`resources/ingress/services/`) | `services` | `make deploy-ingress` (Argo CD tracks the same file when installed) |
+| Infrastructure Ingress | Raw manifests (`resources/ingress/{keycloak,rabbitmq,jenkins,argocd}/`) | per backend | the owning `deploy-*` target |
+| Namespaces, Secrets, ConfigMaps | Raw manifests (`resources/`) | cluster-wide | `make prep` |
+| Argo CD Application (optional) | Raw manifest (`deploy/argocd/application.yaml`) | `argocd` | `make deploy-argocd` |
+
+
+Monitoring publishes Grafana at `http://grafana.local`, Prometheus at
+`http://prometheus.local`, and Alertmanager at `http://alertmanager.local`
+through Traefik Ingresses rendered by the Helm release. All three use username
+`admin`. Grafana keeps its own built-in login and generated password (read it
+from the `monitoring-grafana` Secret); Prometheus and Alertmanager use the
+password you set when creating the release-managed `monitoring-basic-auth`
+Traefik BasicAuth Secret and Middleware. The Grafana and BasicAuth passwords are
+separate unless you explicitly configure them to match. TLS is disabled for
+these routes.
 
 The `values.yaml` files are the unmodified upstream chart defaults. Project
 overrides live in `values-k8s.yaml` next to each chart. Do not copy upstream
@@ -31,13 +45,17 @@ defaults into the override file.
   PostgreSQL/RabbitMQ/Jenkins override files.
 - A LoadBalancer implementation for the Traefik Service, or change
   `service.spec.type` in `helm/traefik/values-k8s.yaml`.
-- TLS: no certificate resolver or TLS Secret is committed. Choose cert-manager
-  or a pre-created `kubernetes.io/tls` Secret, then add the `tls` blocks to the
-  Ingress objects and replace the placeholder hosts. Until then Traefik
-  redirects HTTP to HTTPS and the routes are not reachable. See
+- TLS: no certificate resolver or TLS Secret is committed. The routes are plain
+  HTTP on the local cluster. Choose cert-manager or a pre-created
+  `kubernetes.io/tls` Secret, then add the `tls` blocks to the Ingress objects,
+  before exposing anything outside the cluster. See
   `resources/ingress/README.md`.
-- Replace every placeholder host consistently: `argocd.local`,
-  `auth.example.com`, `jenkins.example.com`, `rabbitmq.example.com`.
+- The committed hosts are `app.local`, `keycloak.local`, `rabbitmq.local`,
+  `jenkins.local`, `argocd.local`, `grafana.local`, `prometheus.local`, and
+  `alertmanager.local`; the application and infrastructure hosts also match
+  `ansible/inventory/development/group_vars/all.yml`. Add all of them to your
+  local DNS or `/etc/hosts` (`127.0.0.1` for kind, or the Traefik Service
+  external IP).
 
 ## Secrets
 
@@ -52,10 +70,11 @@ without the Vault password, so Vault-to-Secret equality is still a manual check.
 | Secret | Namespace | Keys |
 | --- | --- | --- |
 | `postgresql-secret` | `infra` | `postgres-password`, `<service>-db-password` |
-| `rabbitmq-secret` | `infra` | `rabbitmq-password` |
+| `rabbitmq-secret` | `infra` | `password`, `erlang-cookie` |
 | `keycloak-secret` | `infra` | `admin-password`, `database-password` |
 | `jenkins-admin-secret` | `infra` | `jenkins-admin-user`, `jenkins-admin-password` |
-| `services-secrets` | `services` | per-service DB passwords, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, Keycloak client secrets |
+| `services-secrets` | `services` | per-service DB passwords, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` |
+| `keycloak-client-secrets` | `services` | `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_ADMIN_CLIENT_SECRET`, generated by the Ansible `keycloak` role |
 
 The same database password must appear in `postgresql-secret` and
 `services-secrets`; Secrets cannot be read across namespaces. For production,
@@ -65,7 +84,7 @@ contents.
 
 ### Credential pairing with Ansible Vault
 
-The Ansible role and the Kubernetes Job must not disagree, because the Job
+The Ansible `postgres` role and Kubernetes copies must not disagree. Ansible
 re-applies role passwords and database owners. Keep these pairs identical:
 
 | Kubernetes Secret key | Ansible Vault variable |
@@ -80,103 +99,175 @@ re-applies role passwords and database owners. Keep these pairs identical:
 | `keycloak-secret.database-password` | `vault_keycloak_db_password` |
 | `keycloak-secret.admin-password` | `vault_keycloak_admin_password` |
 | `services-secrets.<SERVICE>_DB_PASSWORD` | the matching `postgresql-secret` key |
-| `services-secrets.RABBITMQ_PASSWORD` | `rabbitmq-secret.rabbitmq-password` |
+| `services-secrets.RABBITMQ_PASSWORD` | `rabbitmq-secret.password` |
+| `services-secrets.RABBITMQ_USER` | RabbitMQ `auth.username` (`admin`) |
 
-`services-secrets.KEYCLOAK_CLIENT_SECRET` and
-`KEYCLOAK_ADMIN_CLIENT_SECRET` are generated by Keycloak when the Ansible
-`keycloak` role creates the clients; copy them into the Secret, never into Git.
+`services-secrets` does not contain Keycloak client secrets. The
+`keycloak-client-secrets` Secret is generated by Keycloak when the Ansible
+`keycloak` role creates the clients and written by the role; never copy it into
+`services-secrets`, never create it with `make prep` or a static manifest, and
+never put values in Git. The role restarts `auth-service` when the secret values
+change or a previous restart did not complete.
 
 ## Keycloak realm provisioning
 
 The Keycloak Helm chart bootstraps only the master-realm administrator. The
 `inventory-realm`, `inventory-client`, `inventory-admin-client`, roles and
-audience mapper are created by the Ansible `keycloak` role. After Keycloak is
-running, port-forward it and run the role with an overridden URL:
+audience mapper are created by the Ansible `keycloak` role.
+
+Use the Makefile target as the supported operational path. It port-forwards
+Keycloak, runs the role with Kubernetes synchronization enabled, and verifies
+that the generated Secret exists:
+
+```bash
+make deploy-keycloak
+```
+
+When you run the playbook directly, pass the Kubernetes flags explicitly:
 
 ```bash
 kubectl -n infra port-forward svc/keycloak 8080:80
 cd ansible
 ansible-playbook playbooks/keycloak.yml --ask-vault-pass \
-  -e keycloak_url=http://localhost:8080
+  -e keycloak_url=http://localhost:8080 \
+  -e keycloak_sync_kubernetes=true \
+  -e keycloak_sync_auth_env=false
 ```
 
-The role writes generated client secrets to the untracked `.env`; copy those
-values into `services-secrets`. Do not run this against production without
-reviewing the playbook, and never print the Vault or generated values.
+Without `keycloak_sync_kubernetes=true` the role updates only the untracked
+`.env` used by Docker Compose and leaves the Kubernetes Secret stale.
+`keycloak_sync_auth_env=false` prevents that host file from being rewritten
+during a Kubernetes deployment.
+
+`services/keycloak-client-secrets` is managed exclusively by the Ansible
+`keycloak` role. `make prep` applies only the checked-in manifests under
+`deploy/kubernetes/resources/secrets/`; no such manifest defines this Secret, so
+prep cannot overwrite the generated values. Do not create it by hand and do not
+copy its values into another Secret.
+
+Do not run this against production without reviewing the playbook, and never
+print the Vault or generated values.
 
 ## Install order
 
-```bash
-# 1. Namespaces
-kubectl apply -f deploy/kubernetes/resources/namespaces
-
-# 2. Secrets (after copying the examples and replacing CHANGE_ME)
-kubectl apply -f deploy/kubernetes/resources/secrets/postgresql-secret.yaml
-kubectl apply -f deploy/kubernetes/resources/secrets/rabbitmq-secret.yaml
-kubectl apply -f deploy/kubernetes/resources/secrets/keycloak-secret.yaml
-kubectl apply -f deploy/kubernetes/resources/secrets/jenkins-admin-secret.yaml
-kubectl apply -f deploy/kubernetes/resources/secrets/services-secrets.yaml
-
-# 3. Infrastructure Helm releases that do not need application databases
-helm upgrade --install traefik deploy/kubernetes/helm/traefik \
-  -n traefik -f deploy/kubernetes/helm/traefik/values-k8s.yaml
-helm upgrade --install argocd deploy/kubernetes/helm/argocd \
-  -n argocd -f deploy/kubernetes/helm/argocd/values.yaml
-helm upgrade --install postgresql deploy/kubernetes/helm/postgresql \
-  -n infra -f deploy/kubernetes/helm/postgresql/values-k8s.yaml
-
-# 4. Non-secret PostgreSQL identifiers used by the provision Job.
-kubectl apply -f deploy/kubernetes/resources/configmaps/infra-configmap.yaml
-
-# 5. Create the logical databases and roles before Keycloak starts.
-kubectl apply -f deploy/kubernetes/k8s/infra/postgres-provision/
-kubectl -n infra wait --for=condition=complete job/postgres-provision --timeout=5m
-
-# 6. Remaining infrastructure Helm releases
-helm upgrade --install rabbitmq deploy/kubernetes/helm/rabbitmq \
-  -n infra -f deploy/kubernetes/helm/rabbitmq/values-k8s.yaml
-helm upgrade --install keycloak deploy/kubernetes/helm/keycloak \
-  -n infra -f deploy/kubernetes/helm/keycloak/values-k8s.yaml
-helm upgrade --install jenkins deploy/kubernetes/helm/jenkins \
-  -n infra -f deploy/kubernetes/helm/jenkins/values-k8s.yaml
-
-# 7. Argo CD Application. Its sync adopts the existing postgres-provision Job
-#    and creates the ConfigMaps, application workloads and Ingresses.
-kubectl apply -f deploy/argocd/application.yaml
-
-# 8. Monitoring. Argo CD supplies the application Services it discovers.
-helm dependency build deploy/kubernetes/helm/monitoring
-helm upgrade --install depi-monitoring deploy/kubernetes/helm/monitoring \
-  -n monitoring -f deploy/kubernetes/helm/monitoring/values-k8s.yaml \
-  --wait --timeout 10m
-```
-
-See the [monitoring runbook](helm/monitoring/README.md) for dashboards, credentials,
-scrape verification, and the alert demo.
-
-The `postgres-provision` Job is idempotent in its SQL, but a Kubernetes Job is
-immutable. After changing a database password, delete the finished Job and let
-Argo CD recreate it:
+Use the Makefile; it encodes the dependency order and applies the application
+manifests directly. `make deploy-all` deploys the complete application and the
+dependencies it needs. It is idempotent, so re-running it converges the cluster
+instead of duplicating resources, but it is not a permanent deployment manager
+and it does not require Jenkins, Argo CD, or monitoring.
 
 ```bash
-kubectl -n infra delete job postgres-provision
+make deploy-all
 ```
+
+That is exactly:
+
+```text
+make prep            # namespaces, Secrets, ConfigMaps, preflight
+make deploy-traefik  # Traefik + IngressClass
+make deploy-db       # PostgreSQL + Ansible databases/roles
+make deploy-rabbitmq # RabbitMQ + management Ingress
+make deploy-keycloak # Keycloak + realm/clients + Ingress
+make deploy-platform # backend, gateway, frontend, application Ingress
+make verify
+```
+
+`deploy-all` deliberately does **not** install Jenkins, Argo CD, or monitoring
+and does not require them. Install them separately when needed:
+
+```bash
+make deploy-jenkins      # Jenkins + Ingress
+make deploy-argocd       # Argo CD + Application; Makefile applies the Argo CD Ingress
+make monitoring-basic-auth  # once: create the git-ignored monitoring htpasswd file
+make deploy-monitoring   # Prometheus, Grafana, Alertmanager
+```
+
+Monitoring needs the BasicAuth credentials file used for Prometheus and
+Alertmanager. `make monitoring-basic-auth` prompts for the password, writes only
+its bcrypt hash to
+`deploy/kubernetes/resources/secrets/monitoring-basic-auth.htpasswd` (mode
+`0600`, git-ignored), and refuses to overwrite existing credentials. Override
+the location with
+`MONITORING_BASIC_AUTH_FILE=/secure/path make deploy-monitoring`. Both
+`make monitoring` and `make deploy-monitoring` fail before any cluster or network
+work when the file is missing, empty, or unreadable. `make check` uses a
+non-secret placeholder and does not need the file.
+
+Each target is independently runnable and idempotent. A target that needs
+Traefik or PostgreSQL verifies it first and fails with the command to run when
+it is missing; the shared preparation is not repeated when `deploy-all` invokes a
+nested target. Reusing the same htpasswd file keeps the monitoring credentials
+unchanged across runs.
+
+### Ownership
+
+- **Makefile/Helm** provision the cluster and deploy the application: namespaces,
+  Secrets, both ConfigMaps (`services-configmap`, `infra-configmap`), every
+  infrastructure Helm release, infrastructure Ingress, and the application
+  Deployments, Services, and application Ingress.
+- **Ansible** provisions PostgreSQL databases/roles and the Keycloak realm,
+  clients, users, and generated client secrets.
+- **Jenkins** builds images, updates the image tags under
+  `deploy/kubernetes/k8s/`, and pushes those commits to `infra`.
+- **Argo CD** is optional. `make deploy-argocd` installs it and creates the
+  `Application`, which tracks the pushed `infra` branch at `k8s/services`,
+  `k8s/gateway`, and `resources/ingress/services`. It tracks no namespaces,
+  ConfigMaps, Secrets, Helm paths, or infrastructure Ingress.
+- **Monitoring** is optional and installed only by `make deploy-monitoring`; it
+  requires the git-ignored htpasswd file created by `make monitoring-basic-auth`.
+
+`make deploy-all` applies the application manifests directly, so the application
+deploys with or without Argo CD. If Argo CD is also installed, it converges the
+same three paths; treat it as the ongoing deployer for those files and re-run
+the Makefile only for provisioning.
+
+Ingress, namespace, and ConfigMap manifests keep
+`argocd.argoproj.io/sync-options: Prune=false` as a safety guard. They are not
+part of the Application sources, except `resources/ingress/services`, so Argo CD
+cannot delete Makefile/Helm/Ansible-owned resources.
+
+PostgreSQL provisioning with `postgres-provision-with-port-forward` runs the
+existing Ansible `postgres` role and is idempotent. It reapplies matching role
+passwords and database owners; it does not recreate PostgreSQL, drop databases,
+or delete PVCs/data. Re-run `make deploy-db`. If a credential changes, first
+update every required matching source (Ansible Vault, `postgresql-secret`,
+`services-secrets`, Keycloak, and applications as applicable); do not reset a
+database or Kubernetes Job.
+
+## Verification
+
+`make verify` checks only what `deploy-all` installs:
+
+```bash
+make verify            # Traefik, DB, RabbitMQ, Keycloak, platform
+make verify-jenkins    # explicit, never part of verify
+make verify-argocd     # explicit, never part of verify
+make verify-monitoring # explicit, never part of verify
+```
+
+`verify-platform` asserts one ready replica per application Deployment, ready
+Service endpoints, the gateway `/health` and dashboard, and the application
+Ingress backend. It does not require the optional Jenkins, Argo CD, or
+monitoring components. `make verify-monitoring` checks the monitoring Helm
+release, its Pods, and the ServiceMonitor separately, and fails when monitoring
+is not installed.
 
 ## Validation without a cluster
 
 ```bash
-helm lint deploy/kubernetes/helm/postgresql -f deploy/kubernetes/helm/postgresql/values-k8s.yaml
-helm template postgresql deploy/kubernetes/helm/postgresql -n infra \
-  -f deploy/kubernetes/helm/postgresql/values-k8s.yaml
-# repeat for rabbitmq, keycloak, jenkins, traefik, argocd
+make check            # helm lint/template for all 7 charts, YAML, Ansible syntax
+make check-manifests  # kubectl client-side validation of every manifest
+make check-ansible-lint
 ```
 
 ## Notes
 
-- Keycloak's public issuer is `https://auth.example.com/realms/inventory-realm`.
+- Keycloak's public issuer is `http://keycloak.local/realms/inventory-realm`
+  (`KEYCLOAK_ISSUER` in `resources/configs/services-configmap.yaml`).
   `KEYCLOAK_BASE_URL` stays cluster-internal (`http://keycloak.infra.svc.cluster.local`);
   `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true` keeps internal OIDC discovery usable.
-- Argo CD runs with `server.insecure=true` because Traefik terminates TLS.
+- Argo CD runs with `server.insecure=true`; Traefik forwards plain HTTP. Add a
+  TLS Secret and `tls` blocks before exposing it externally.
 - Traefik's dashboard is disabled (`api.dashboard=false`, dashboard IngressRoute
   disabled).
 - PostgreSQL and RabbitMQ have no Ingress except the RabbitMQ management UI;

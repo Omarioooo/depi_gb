@@ -43,7 +43,6 @@ keycloak_admin_client_default_scopes:
   - profile
   - basic
   - email
-  - kc-admin-api
 
 # system admin user
 keycloak_system_admin_username: sys_admin
@@ -56,3 +55,14 @@ keycloak_system_admin_email: sys_admin@gmail.com
 # Set keycloak_sync_auth_env to false to skip writing them.
 keycloak_auth_env_file: "{{ playbook_dir }}/../../.env"
 keycloak_sync_auth_env: true
+
+# Optional Kubernetes synchronization for generated client secrets. The role
+# writes a dedicated Secret that no other tool manages, so `make prep` can
+# never overwrite the generated values.
+keycloak_sync_kubernetes: false
+keycloak_kubectl_executable: kubectl
+keycloak_kubernetes_client_secret_name: keycloak-client-secrets
+keycloak_kubernetes_client_secret_namespace: services
+keycloak_kubernetes_auth_namespace: services
+keycloak_kubernetes_auth_deployment: auth-service
+keycloak_kubernetes_restart_consumers: true

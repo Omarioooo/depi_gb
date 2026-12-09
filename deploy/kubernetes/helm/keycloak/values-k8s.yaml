@@ -1,8 +1,3 @@
-# GENERATED FILE - DO NOT EDIT.
-# Source of truth: ansible/inventory/development/group_vars/all.yml
-# Regenerate from ansible/:
-#   ansible-playbook -i inventory/development playbooks/render-kubernetes-config.yml
----
 fullnameOverride: keycloak
 
 production: true
@@ -14,9 +9,15 @@ auth:
 
 proxyHeaders: xforwarded
 httpEnabled: true
+hostnameStrict: false
 
 service:
   type: ClusterIP
+  ports:
+    http: 80
+
+containerPorts:
+  http: 8080
 
 ingress:
   enabled: false
@@ -34,7 +35,7 @@ externalDatabase:
 
 extraEnvVars:
   - name: KC_HOSTNAME
-    value: http://keycloak.localhost
+    value: "http://keycloak.local"
   - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
     value: "true"
 

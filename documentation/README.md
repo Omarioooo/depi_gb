@@ -58,10 +58,11 @@ backend/shared/               event contracts and helpers shared by the .NET ser
 frontend/                     React + TypeScript + Vite dashboard
 gateway/                      nginx config and the Dockerfile that builds the dashboard
 docker-compose.yml            full local stack
-deploy/kubernetes/helm/       Helm charts for Traefik, Argo CD, PostgreSQL, RabbitMQ, Keycloak, Jenkins
+deploy/kubernetes/helm/       Helm charts for Traefik, Argo CD, PostgreSQL, RabbitMQ, Keycloak, Jenkins, monitoring
 deploy/kubernetes/k8s/        raw manifests for the services and the gateway
 deploy/kubernetes/resources/  namespaces, ConfigMaps, Ingress objects, secret templates
-deploy/argocd/                Argo CD Application that syncs the raw manifests
+deploy/kubernetes/legacy/     retired raw manifests; reference only, never applied
+deploy/argocd/                Argo CD Application for the application manifests
 ansible/                      server configuration, including the Keycloak realm
 documentation/                this folder
 ```
@@ -77,21 +78,32 @@ docker compose up -d --build
 
 The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 
-**Kubernetes on kind** (see [diagrams/local-cluster.drawio](diagrams/local-cluster.drawio)):
+**Kubernetes** (see [diagrams/local-cluster.drawio](diagrams/local-cluster.drawio)):
 
 1. Images come from Docker Hub (`mmshalll/depi-gb`, one tag per service such as
-   `inventory-service-c1332a6`), so nothing needs building or loading into kind. To ship a
-   change: build the image, tag it `mmshalll/depi-gb:<service>-<commit hash>` (`git rev-parse --short HEAD`), `docker push` it,
-   and change the tag in that service's Deployment under `deploy/kubernetes/k8s/`.
-2. Follow the install order in [deploy/kubernetes/README.md](../deploy/kubernetes/README.md):
-   namespaces, secrets, the Helm releases (Traefik, Argo CD, PostgreSQL, RabbitMQ,
-   Keycloak, Jenkins), the database provision Job, then
-   `kubectl apply -f deploy/argocd/application.yaml`.
-3. Argo CD then syncs the services, gateway, ConfigMaps and Ingress objects from the
-   `infra` branch.
-4. kind publishes no ports, so reach Traefik with `kubectl port-forward`.
-   Traefik redirects HTTP to HTTPS, so the Ingress hosts need a TLS Secret or
-   cert-manager first (details in the same README).
+   `inventory-service-c1332a6`), so nothing needs building or loading into the
+   cluster. To ship a change: build the image, tag it
+   `mmshalll/depi-gb:<service>-<commit hash>` (`git rev-parse --short HEAD`),
+   `docker push` it, and change the tag in that service's Deployment under
+   `deploy/kubernetes/k8s/`.
+2. Run `make deploy-all`. It prepares namespaces/Secrets/both ConfigMaps, then
+   installs Traefik, PostgreSQL (with Ansible database/role provisioning),
+   RabbitMQ, Keycloak (with the Ansible realm/clients), and the platform
+   (backend, gateway, frontend, application Ingress). It is idempotent and
+   applies the application manifests directly; it does not install Jenkins,
+   Argo CD, or monitoring. Use `make deploy-jenkins`, `make deploy-argocd`, and
+   `make deploy-monitoring` separately. Monitoring also needs the git-ignored
+   BasicAuth file created once with `make monitoring-basic-auth`; override its
+   path with `MONITORING_BASIC_AUTH_FILE`. See
+   [deploy/kubernetes/README.md](../deploy/kubernetes/README.md).
+3. Argo CD is optional. Once installed with `make deploy-argocd`, it converges
+   the application Deployments, Services, and application Ingress from the
+   pushed `infra` branch. Makefile/Helm/Ansible keep namespaces, Secrets, both
+   ConfigMaps, infrastructure Ingress, every Helm release, and the
+   Ansible-provisioned resources.
+4. Reach Traefik through its LoadBalancer or `kubectl port-forward`. The
+   committed hosts are `*.local` and the routes are plain HTTP; add a TLS
+   Secret and `tls` blocks before exposing them externally.
 
 ## Where things stand
 
@@ -99,9 +111,9 @@ The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 |---|---|
 | Services, dashboard, gateway | Done; every service has `/health` and `/metrics` |
 | Docker Compose stack | Done |
-| Kubernetes manifests and Helm charts | Written; Argo CD syncs the raw manifests |
+| Kubernetes manifests and Helm charts | Written; `make deploy-all` applies the application manifests after the Helm infrastructure; Argo CD can converge them from `infra` when installed |
 | Images | Built and pushed by hand to Docker Hub (`mmshalll/depi-gb`); the manifests pull them. A new version needs a new tag in git for Argo CD to roll it out |
-| CI/CD | Not built. Plan: build and push images to a registry on every push, commit the new image tag into the manifests, let Argo CD roll it out. Jenkins is installed by Helm but has no pipeline |
+| CI/CD | Jenkins is installed separately by `make deploy-jenkins`; the pipeline is in `ci/Jenkinsfile` |
 | Prometheus and Grafana | Helm deployment, application and cluster dashboards, and alert rules are available. See the [monitoring runbook](../deploy/kubernetes/helm/monitoring/README.md) for installation and verification. |
 | Terraform and AWS (EKS) | Not written. Target layout in [diagrams/cloud-cluster.drawio](diagrams/cloud-cluster.drawio) |
 | Keycloak realm on a fresh cluster | Created by the Ansible `keycloak` role after Keycloak starts |

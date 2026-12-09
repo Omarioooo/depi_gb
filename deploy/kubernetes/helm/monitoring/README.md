@@ -1,39 +1,249 @@
 # DEPI Kubernetes monitoring
 
-The `depi-monitoring` Helm release installs Prometheus, Grafana, Alertmanager, node-exporter, and kube-state-metrics. It also installs the ServiceMonitor for the seven backend Services, the DEPI overview dashboard, and Prometheus alert rules. The release runs in `monitoring`. Application workloads and their `/metrics` endpoints are in `services`.
+The `monitoring` Helm release installs Prometheus, Grafana, Alertmanager, node-exporter, and kube-state-metrics. It also installs the ServiceMonitor for the seven backend Services, the DEPI overview dashboard, and Prometheus alert rules. The release runs in the `monitoring` namespace. Application workloads and their `/metrics` endpoints are in `services`.
 
 ## Install or upgrade
 
-From the repository root, on the Kubernetes context used for the DEPI application:
+From the repository root, on the Kubernetes context used for the DEPI application.
+
+1. Create the monitoring BasicAuth file once. `htpasswd` prompts for the
+   password and writes only its hash, never the plaintext:
+
+   ```bash
+   make monitoring-basic-auth
+   ```
+
+   The target writes
+   `deploy/kubernetes/resources/secrets/monitoring-basic-auth.htpasswd` with
+   username `admin` by default and mode `0600`. It refuses to overwrite an
+   existing file, so repeated runs keep the current credentials.
+
+2. Deploy or upgrade the release:
+
+   ```bash
+   make deploy-monitoring
+   ```
+
+`make deploy-monitoring` runs the shared preparation, verifies Traefik, builds the
+pinned chart dependency, and runs `helm upgrade --install` with
+`--set-file basicAuth.users=<file>`. `make monitoring` is the release-only target
+and enforces the same credential check. Both targets fail before any cluster or
+network work when the file is missing, empty, or unreadable.
+
+### Custom credential path
+
+The default file is
+`deploy/kubernetes/resources/secrets/monitoring-basic-auth.htpasswd`. Point the
+workflow at another path with `MONITORING_BASIC_AUTH_FILE`:
 
 ```bash
-kubectl apply -f deploy/kubernetes/resources/namespaces
-helm dependency build deploy/kubernetes/helm/monitoring
-helm upgrade --install depi-monitoring deploy/kubernetes/helm/monitoring \
-  --namespace monitoring \
-  --values deploy/kubernetes/helm/monitoring/values-k8s.yaml \
-  --wait --timeout 10m
+MONITORING_BASIC_AUTH_FILE=/secure/path/monitoring-auth make deploy-monitoring
 ```
 
-The dependency is pinned in `Chart.lock` and pulled from the upstream OCI registry. The chart applies its monitoring resources in the same Helm release as the Prometheus Operator. Argo CD continues to sync the application Services. During branch testing, use the Service manifests from the same revision as this chart. Rebuild the Procurement image from this revision to expose p95 latency buckets.
+The username defaults to `admin` and is configurable when creating the file:
 
-The UIs use internal Services. Grafana uses a generated admin password by default. For a shared environment, provision a Secret in `monitoring` with `admin-user` and `admin-password` keys and set `kube-prometheus-stack.grafana.admin.existingSecret` in the environment's override file. Keep Secret values outside Git. Prometheus retains up to seven days with ephemeral storage by default. Set `kube-prometheus-stack.prometheus.prometheusSpec.storageSpec` to use a PVC when metrics must survive Pod replacement.
+```bash
+MONITORING_BASIC_AUTH_USER=admin make monitoring-basic-auth
+```
+
+### Credential rotation
+
+`make monitoring-basic-auth` never overwrites an existing file. To rotate, remove
+it deliberately, recreate it, and redeploy:
+
+```bash
+rm -f deploy/kubernetes/resources/secrets/monitoring-basic-auth.htpasswd
+make monitoring-basic-auth
+make deploy-monitoring
+```
+
+Traefik watches the Secret and picks up the new hash; Prometheus and Alertmanager
+do not restart for this change.
+
+### Credential storage
+
+The file must stay mode `0600` and is excluded from Git by the
+`deploy/kubernetes/resources/secrets/*.htpasswd` rule. Never commit the htpasswd
+file. Helm stores the supplied value in its release Secret in Kubernetes (not in
+Git), so anyone who can read Helm release Secrets in `monitoring` can see the
+hash. Static checks (`make check`) render with a non-secret `lint-only`
+placeholder and do not need the file.
+
+The UIs use internal ClusterIP Services. Prometheus retains up to seven days with
+ephemeral storage by default. Set
+`kube-prometheus-stack.prometheus.prometheusSpec.storageSpec` to use a PVC when
+metrics must survive Pod replacement. The dependency is pinned in `Chart.lock`
+and pulled from the upstream OCI registry. The chart applies its monitoring
+resources in the same Helm release as the Prometheus Operator. Argo CD continues
+to sync the application Services. During branch testing, use the Service manifests
+from the same revision as this chart. Rebuild the Procurement image from this
+revision to expose p95 latency buckets.
+
+## Ingress access
+
+The release renders three native Helm chart Ingresses with
+`ingressClassName: traefik`. TLS is disabled; these are HTTP-only local routes.
+
+| UI | URL | Backend Service:port | Authentication |
+| --- | --- | --- | --- |
+| Grafana | `http://grafana.local` | `monitoring-grafana:80` | Grafana's built-in login |
+| Prometheus | `http://prometheus.local` | `monitoring-kube-prometheus-prometheus:9090` | Traefik BasicAuth |
+| Alertmanager | `http://alertmanager.local` | `monitoring-kube-prometheus-alertmanager:9093` | Traefik BasicAuth |
+
+### Logins
+
+- Prometheus and Alertmanager: Traefik BasicAuth, username `admin` by default
+  (`MONITORING_BASIC_AUTH_USER`). The password is the one you typed when running
+  `make monitoring-basic-auth`; only its bcrypt hash is stored.
+- Grafana: its own built-in login, username `admin`. The password is generated by
+  Grafana and is not shared automatically with the BasicAuth file. Read it from
+  the `monitoring-grafana` Secret with the command in **Verify the deployment**.
+  Set `kube-prometheus-stack.grafana.admin.*` only when you explicitly want a
+  different Grafana credential.
+
+Add the hostnames to your local DNS or `/etc/hosts`:
+
+```bash
+echo "127.0.0.1 grafana.local prometheus.local alertmanager.local" | sudo tee -a /etc/hosts
+```
+
+Replace `127.0.0.1` with the Traefik Service external IP when the cluster is not
+kind (`kubectl -n traefik get service traefik`).
+
+Prometheus and Alertmanager are protected by the Traefik BasicAuth Secret and
+Middleware, both named `monitoring-basic-auth` and owned by this Helm release in
+the `monitoring` namespace. The Ingresses reference
+`monitoring-basic-auth@kubernetescrd` in the same namespace, so Traefik's
+`allowCrossNamespace: false` setting is respected. See **Credential rotation**
+above for the only supported way to change the password. Never commit the
+htpasswd file or any secret value.
+
+## Telegram alerts
+
+Alertmanager's inherited root route uses the `telegram` receiver, so alerts that
+are not claimed by an earlier route go to the existing **DEPI Inventory Alerts**
+Telegram group. The explicit `Watchdog → null` route remains, so Watchdog does
+not spam Telegram. Existing `group_by`, `group_wait`, `group_interval`,
+`repeat_interval`, inhibit rules, templates, and other receivers are unchanged.
+Telegram `send_resolved` is enabled. No token or chat ID appears in Helm values,
+rendered configuration, Git, or logs.
+
+### Create the `alertmanager-telegram-secret` Secret
+
+Source template:
+`deploy/kubernetes/resources/secrets/alertmanager-telegram-secret.example.yaml`.
+
+```bash
+cp deploy/kubernetes/resources/secrets/alertmanager-telegram-secret.example.yaml \
+   deploy/kubernetes/resources/secrets/alertmanager-telegram-secret.yaml
+chmod 600 deploy/kubernetes/resources/secrets/alertmanager-telegram-secret.yaml
+```
+
+The real `alertmanager-telegram-secret.yaml` is git-ignored. The committed
+`.example.yaml` contains only `CHANGE_ME`. In the real file, replace both values;
+do not remove either key:
+
+```yaml
+stringData:
+  bot-token: CHANGE_ME  # Telegram bot token issued by BotFather
+  chat-id: CHANGE_ME    # Numeric chat ID for DEPI Inventory Alerts
+```
+
+- `bot-token`: token for the bot that is a member of **DEPI Inventory Alerts**
+  with permission to post messages. Native `bot_token_file` reads this mounted
+  key. `bot-token` is not a bot username.
+- `chat-id`: numeric chat ID for that Telegram group, not its display name or
+  `DEPI Inventory Alerts`. Telegram group IDs are commonly negative. Kubernetes
+  Secret values are strings, but this value must contain an integer-formatted
+  chat ID. Native `chat_id_file` reads this mounted key. It is mutually exclusive
+  with inline `chat_id`.
+
+No `CHANGE_ME`, `@channel`, bot username, or group title is used.
+
+Secret name/namespace: `monitoring/alertmanager-telegram-secret`. Kubernetes
+Secrets are base64-encoded, not encrypted by this repository. Keep real values
+out of Git, command output, and logs, and restrict Kubernetes Secret read access.
+
+### Apply and update
+
+```bash
+make deploy-monitoring
+```
+
+`make deploy-monitoring` runs shared `make prep`, which applies current real
+Secrets in `deploy/kubernetes/resources/secrets`, then upgrades/installs the
+`monitoring` release. To apply this Secret separately in an otherwise prepared
+repo, run `make prep`. You can also deploy again after editing only this Secret.
+Runs are idempotent. Repeated runs do not overwrite a cluster-only edit when no
+local real `alertmanager-telegram-secret.yaml` exists; once the local real file
+exists, `make prep` reapplies **its current contents**. Keep that file as the
+source of truth and do not leave stale `CHANGE_ME` values. The committed
+`.example.yaml` is skipped. No other chart resource creates or renders a Secret
+with this name. Helm leaves the independently owned `alertmanager-telegram-secret`
+untouched.
+
+The monitoring Helm BasicAuth prerequisite from **Install or upgrade** must
+already have been satisfied (`make monitoring-basic-auth`, or
+`MONITORING_BASIC_AUTH_FILE` pointing at an existing htpasswd file).
+
+### Verify Telegram delivery
+
+1. Confirm key presence without printing values:
+
+   ```bash
+   kubectl -n monitoring get secret alertmanager-telegram-secret \
+     -o jsonpath='{.data}' | jq 'keys'
+   ```
+
+   The result must include `bot-token` and `chat-id`; `kubectl get secret`
+   alone does not reveal payload values. Do not print the base64 payloads.
+
+2. Send a test alert. Prometheus/Alertmanager BasicAuth username is `admin`;
+   `curl` prompts for that BasicAuth password. A test message will be posted to
+   **DEPI Inventory Alerts**; run it only when that notification is safe.
+
+   ```bash
+   curl --fail-with-body -u admin \
+     -H 'Content-Type: application/json' \
+     -X POST http://alertmanager.local/api/v2/alerts \
+     -d '[{"labels":{"alertname":"TelegramIntegrationTest","severity":"warning"},"annotations":{"summary":"Telegram integration test","description":"Test for DEPI Inventory Alerts."}}]'
+   ```
+
+3. Confirm that `TelegramIntegrationTest` arrives in **DEPI Inventory Alerts**.
+   Allow `group_wait` (30s by default) for delivery. A resolved notification is
+   also expected when the test alert resolves. `Watchdog` will not test this
+   route because it remains on `null`.
+4. Check Alertmanager logs for Telegram API/authentication errors without
+   printing Secret payloads. Check that the bot is in the group, can post, the
+   token is valid, and `chat-id` is the numeric group ID. Check Alertmanager
+   notification metrics for `integration="telegram"` failures where available.
+
+### Replace credentials / rotate
+
+Edit the two `stringData` values in the real, git-ignored
+`alertmanager-telegram-secret.yaml`, then run `make deploy-monitoring` (or
+`make prep`). Keep the real file in sync; a `kubectl`-only update can be
+overwritten by the next `make prep`. Never commit a real token or chat ID, and
+revoke/rotate any credential that was exposed.
 
 ## Verify the deployment
 
-Run the port forwards in separate terminals:
+With the Ingresses above, open `http://grafana.local`, `http://prometheus.local`,
+and `http://alertmanager.local` directly. The port forwards below remain
+available as a fallback when local DNS is not configured:
 
 ```bash
-kubectl -n monitoring port-forward svc/depi-monitoring-grafana 3000:80
-kubectl -n monitoring port-forward svc/depi-monitoring-kube-prome-prometheus 9090:9090
+kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-alertmanager 9093:9093
 ```
 
-1. Open Prometheus at http://localhost:9090. In **Status → Targets**, check the targets with job `depi-gb-backend`. Run `count by (service) (up{job="depi-gb-backend"} == 1)` and expect the seven services when the application is running. Kubernetes and node dashboards are also provisioned by the upstream chart.
-2. Open Grafana at http://localhost:3000 as `admin`. The default password is available through the `depi-monitoring-grafana` Secret. Run the command below in a private terminal. Open **DEPI GB – Application and Kubernetes** and make several requests through the app. After at least two scrapes, check the request rate, 5xx percentage, p95 latency, and the CPU and memory panels. The request panels include any instrumented health and scrape traffic. A 5xx percentage appears when a service has traffic.
+1. Open Prometheus at http://prometheus.local (or http://localhost:9090 through the port forward). Authenticate as `admin` with the BasicAuth password you chose. In **Status → Targets**, check the targets with job `depi-gb-backend`. Run `count by (service) (up{job="depi-gb-backend"} == 1)` and expect the seven services when the application is running. Kubernetes and node dashboards are also provisioned by the upstream chart.
+2. Open Grafana at http://grafana.local (or http://localhost:3000 through the port forward) as `admin`. The default password is available through the `monitoring-grafana` Secret. Run the command below in a private terminal. Open **DEPI GB – Application and Kubernetes** and make several requests through the app. After at least two scrapes, check the request rate, 5xx percentage, p95 latency, and the CPU and memory panels. The request panels include any instrumented health and scrape traffic. A 5xx percentage appears when a service has traffic.
 3. On a disposable test cluster, stop Inventory for at least five minutes after its rule becomes pending. If Argo CD self-heal is enabled, pause it for this check so the workload stays stopped, then restore the workload and sync settings. Confirm that `DepiBackendServiceDown` fires and subsequently resolves. `DepiBackendDiscoveryMissing` checks whether all backend targets disappeared. Custom alerts are visible in Prometheus and Alertmanager. Delivery to external receivers requires the team's receiver configuration.
 
 ```bash
-kubectl -n monitoring get secret depi-monitoring-grafana \
+kubectl -n monitoring get secret monitoring-grafana \
   -o jsonpath='{.data.admin-password}' | base64 --decode
 ```
 

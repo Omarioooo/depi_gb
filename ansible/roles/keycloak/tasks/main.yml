@@ -21,3 +21,9 @@
 - name: Sync the Auth Service Keycloak settings
   ansible.builtin.import_tasks: auth_env.yml
   when: not ansible_check_mode
+
+- name: Sync generated client secrets to Kubernetes
+  ansible.builtin.import_tasks: kubernetes_secrets.yml
+  when:
+    - not ansible_check_mode
+    - keycloak_sync_kubernetes | bool
