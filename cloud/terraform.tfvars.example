@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and edit.
+
+# Must equal vault_keycloak_admin_password in ansible/vault/keycloak.yml.
+keycloak_admin_password = "CHANGE_ME"
+
+# Optional:
+# ssh_cidr      = ["203.0.113.7/32"]   # curl https://checkip.amazonaws.com
+# instance_type = "t3.medium"          # largest the Learner Lab allows
