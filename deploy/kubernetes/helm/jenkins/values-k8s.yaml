@@ -36,8 +36,27 @@ controller:
   additionalPlugins:
     - job-dsl
 
+  # Mounts the GitHub secret so config-as-code can read it as ${jenkins-github-secret-<key>}.
+  additionalExistingSecrets:
+    - name: jenkins-github-secret
+      keyName: github-username
+    - name: jenkins-github-secret
+      keyName: github-token
+
   JCasC:
     configScripts:
+      # The credential the pipeline uses to push image-tag commits; values come from the git-ignored Secret.
+      depi-credentials: |
+        credentials:
+          system:
+            domainCredentials:
+              - credentials:
+                  - usernamePassword:
+                      scope: GLOBAL
+                      id: github-token
+                      description: GitHub token used by the depi-gb-ci pipeline
+                      username: ${jenkins-github-secret-github-username}
+                      password: ${jenkins-github-secret-github-token}
       # The job only points Jenkins at a pipeline file in the repo; the steps live in that file.
       # Until ci/Jenkinsfile exists in the repo, runs of this job fail with "file not found".
       depi-jobs: |
@@ -50,7 +69,7 @@ controller:
                     scm {
                       git {
                         remote { url('https://github.com/Omarioooo/depi_gb.git') }
-                        branches('*/infra')
+                        branches('*/backup-shal')
                       }
                     }
                     scriptPath('ci/Jenkinsfile')
