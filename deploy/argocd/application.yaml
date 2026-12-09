@@ -22,17 +22,17 @@ spec:
   project: default
   sources:
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: main
+      targetRevision: infra
       path: deploy/kubernetes/k8s/services
       directory: { recurse: true }
 
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: main
+      targetRevision: infra
       path: deploy/kubernetes/k8s/gateway
       directory: { recurse: true }
 
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: main
+      targetRevision: infra
       path: deploy/kubernetes/resources/ingress/services
       directory: { recurse: true }
   destination:
