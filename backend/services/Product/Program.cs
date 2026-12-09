@@ -1,3 +1,4 @@
+// Product service entry point (touched once to exercise the CI pipeline end to end).
 using DepiGb.Shared;
 using Microsoft.EntityFrameworkCore;
 using Product;
