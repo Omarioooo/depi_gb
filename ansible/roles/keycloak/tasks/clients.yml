@@ -95,6 +95,17 @@
   no_log: true
   when: not ansible_check_mode
 
+- name: Check inventory admin client exists
+  ansible.builtin.assert:
+    that:
+      - keycloak_admin_client_lookup.json | length == 1
+    fail_msg: >-
+      Expected exactly one Keycloak client for
+      {{ app_admin_client_id }}, found
+      {{ keycloak_admin_client_lookup.json | length }}.
+    quiet: true
+  when: not ansible_check_mode
+
 - name: Store inventory admin client ID
   ansible.builtin.set_fact:
     keycloak_admin_client_id: "{{ keycloak_admin_client_lookup.json[0].id }}"
@@ -116,3 +127,10 @@
     keycloak_admin_client_secret: "{{ keycloak_admin_client_secret_response.json.value | default('') }}"
   no_log: true
   when: not ansible_check_mode
+
+- name: Check inventory admin client secret
+  ansible.builtin.fail:
+    msg: "Keycloak did not return the inventory admin client secret."
+  when:
+    - not ansible_check_mode
+    - keycloak_admin_client_secret | default('') | length == 0

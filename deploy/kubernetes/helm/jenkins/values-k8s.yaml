@@ -17,7 +17,7 @@ controller:
     passwordKey: jenkins-admin-password
 
   # Public Jenkins URL. Agent cluster DNS remains chart-derived.
-  jenkinsUrl: http://jenkins.local
+  jenkinsUrl: http://jenkins.localhost
   replicas: 1
   numExecutors: 0
   serviceType: ClusterIP
@@ -33,8 +33,27 @@ controller:
   additionalPlugins:
     - job-dsl
 
+  # Mounts the GitHub secret so config-as-code can read it as ${jenkins-github-secret-<key>}.
+  additionalExistingSecrets:
+    - name: jenkins-github-secret
+      keyName: github-username
+    - name: jenkins-github-secret
+      keyName: github-token
+
   JCasC:
     configScripts:
+      # The credential the pipeline uses to push image-tag commits; values come from the git-ignored Secret.
+      depi-credentials: |
+        credentials:
+          system:
+            domainCredentials:
+              - credentials:
+                  - usernamePassword:
+                      scope: GLOBAL
+                      id: github-token
+                      description: GitHub token used by the depi-gb-ci pipeline
+                      username: ${jenkins-github-secret-github-username}
+                      password: ${jenkins-github-secret-github-token}
       # The job only points Jenkins at a pipeline file in the repo; the steps live in that file.
       # Until ci/Jenkinsfile exists in the repo, runs of this job fail with "file not found".
       depi-jobs: |
@@ -47,7 +66,7 @@ controller:
                     scm {
                       git {
                         remote { url('https://github.com/Omarioooo/depi_gb.git') }
-                        branches('*/infra')
+                        branches('*/backup-shal')
                       }
                     }
                     scriptPath('ci/Jenkinsfile')
@@ -55,8 +74,8 @@ controller:
                   }
                 }
                 triggers {
-                  // Polls GitHub every 5 minutes; GitHub cannot call a Jenkins that is not public.
-                  scm('H/5 * * * *')
+                  // Polls GitHub every 1.5 minutes; GitHub cannot call a Jenkins that is not public.
+                  scm('H/1.5 * * * *')
                 }
               }
 

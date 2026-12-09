@@ -1,28 +1,6 @@
-
-#!/usr/bin/env python3
-"""Read-only verification for the DEPI GB Kubernetes deployment.
-
-Every check is a kubectl read or a readiness command executed inside a running
-container. Secret values are never read or printed.
-
-Usage (from the repository root):
-
-    python3 scripts/verify-deployment.py traefik
-    python3 scripts/verify-deployment.py db
-    python3 scripts/verify-deployment.py rabbitmq
-    python3 scripts/verify-deployment.py rabbitmq-ready
-    python3 scripts/verify-deployment.py keycloak
-    python3 scripts/verify-deployment.py keycloak-ready
-    python3 scripts/verify-deployment.py keycloak-secrets
-    python3 scripts/verify-deployment.py platform
-    python3 scripts/verify-deployment.py jenkins
-    python3 scripts/verify-deployment.py argocd
-
-Exit code is non-zero as soon as any required check fails.
-"""
-
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -59,7 +37,7 @@ POSTGRES_DATABASES = {
     "keycloak_db": "keycloak_service",
 }
 
-MONITORING_RELEASE = "depi-monitoring"
+MONITORING_RELEASE = "monitoring"
 MONITORING_NAMESPACE = "monitoring"
 SERVICE_MONITOR = "depi-gb-backend"
 
@@ -472,91 +450,64 @@ def verify_traefik() -> None:
             ok("IngressClass traefik points at the Traefik controller")
 
 
+
 def verify_db() -> None:
     check_workload("statefulset", "infra", "postgresql", expected_replicas=1)
     check_service_endpoints("infra", "postgresql")
 
-    readiness = kubectl(
-        "-n",
-        "infra",
-        "exec",
-        "statefulset/postgresql",
-        "-c",
-        "postgresql",
-        "--",
-        "pg_isready",
-        "-h",
-        "127.0.0.1",
-        "-p",
-        "5432",
-        "-U",
-        "postgres",
+    # Read the PostgreSQL password from the existing Kubernetes Secret.
+    password = kubectl(
+        "-n", "infra",
+        "get", "secret", "postgresql-secret",
+        "-o", "jsonpath={.data.postgres-password}",
     )
+
+    if password.returncode != 0 or not password.stdout.strip():
+        fail("could not read PostgreSQL password from Secret")
+        return
+
+    postgres_password = base64.b64decode(password.stdout.strip()).decode()
+
+    readiness = kubectl(
+        "-n", "infra", "exec", "statefulset/postgresql",
+        "-c", "postgresql", "--",
+        "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "postgres",
+    )
+
     if readiness.returncode != 0:
         fail("PostgreSQL does not accept connections")
         return
-    else:
-        ok("PostgreSQL accepts connections")
+
+    ok("PostgreSQL accepts connections")
 
     for database, role in POSTGRES_DATABASES.items():
-        database_check = kubectl(
-            "-n",
-            "infra",
-            "exec",
-            "statefulset/postgresql",
-            "-c",
-            "postgresql",
-            "--",
-            "psql",
-            "-h",
-            "127.0.0.1",
-            "-p",
-            "5432",
-            "-U",
-            "postgres",
-            "-d",
-            "postgres",
-            "-tAc",
-            f"SELECT 1 FROM pg_database WHERE datname = '{database}'",
-        )
-        if database_check.returncode != 0:
-            fail(
-                f"could not verify database {database}: "
-                f"{database_check.stderr.strip() or 'psql command failed'}"
+        for check_type, name, query in [
+            ("database", database,
+             f"SELECT 1 FROM pg_database WHERE datname = '{database}'"),
+            ("role", role,
+             f"SELECT 1 FROM pg_roles WHERE rolname = '{role}'"),
+        ]:
+            check = kubectl(
+                "-n", "infra",
+                "exec", "statefulset/postgresql",
+                "-c", "postgresql", "--",
+                "env", f"PGPASSWORD={postgres_password}",
+                "psql", "-h", "127.0.0.1", "-p", "5432",
+                "-U", "postgres", "-d", "postgres",
+                "-tAc", query,
             )
-        elif database_check.stdout.strip() != "1":
-            fail(f"database {database} is missing")
 
-        role_check = kubectl(
-            "-n",
-            "infra",
-            "exec",
-            "statefulset/postgresql",
-            "-c",
-            "postgresql",
-            "--",
-            "psql",
-            "-h",
-            "127.0.0.1",
-            "-p",
-            "5432",
-            "-U",
-            "postgres",
-            "-d",
-            "postgres",
-            "-tAc",
-            f"SELECT 1 FROM pg_roles WHERE rolname = '{role}'",
-        )
-        if role_check.returncode != 0:
-            fail(
-                f"could not verify database role {role}: "
-                f"{role_check.stderr.strip() or 'psql command failed'}"
-            )
-        elif role_check.stdout.strip() != "1":
-            fail(f"database role {role} is missing")
+            if check.returncode != 0:
+                fail(
+                    f"could not verify {check_type} {name}: "
+                    f"{check.stderr.strip() or 'psql command failed'}"
+                )
+            elif check.stdout.strip() != "1":
+                fail(f"{check_type} {name} is missing")
 
     if FAILURES == 0:
         ok("all required databases and roles exist")
+
 
 
 def verify_rabbitmq() -> None:
@@ -691,7 +642,8 @@ def verify_platform() -> None:
         ok("gateway serves the frontend at /")
 
     check_ingress_file(INGRESS_DIR / "services/gateway-ingress.yaml")
-    check_monitoring()
+    # Monitoring is optional and installed by `make deploy-monitoring`, not by
+    # `deploy-all`. Verify it explicitly with `make verify-monitoring`.
 
 
 def main() -> int:

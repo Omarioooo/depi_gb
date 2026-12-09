@@ -8,6 +8,9 @@ network:
 hosts:
   app: app.local
   keycloak: keycloak.local
-  jenkins: jenkins.local
-  rabbitmq: rabbitmq.local
-  argocd: argocd.local
+  jenkins: jenkins.localhost
+  rabbitmq: rabbitmq.localhost
+  argocd: argocd.localhost
+  grafana: grafana.local
+  prometheus: prometheus.local
+  alertmanager: alertmanager.local

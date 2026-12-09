@@ -26,3 +26,11 @@ kubernetes_rabbitmq_url: "{{ kubernetes_scheme }}://{{ kubernetes_rabbitmq_hostn
 kubernetes_argocd_url: "{{ kubernetes_scheme }}://{{ kubernetes_argocd_hostname }}"
 
 kubernetes_redirect_http_to_https: "{{ kubernetes_scheme == 'https' }}"
+
+# kind has no load balancer; Ingress status reports this IP. Leave empty where a real load balancer exists.
+kubernetes_ingress_status_ip: 127.0.0.1
+
+# kind publishes host ports 80/443 to these node ports (deploy/kind/kind-config.yaml).
+kubernetes_traefik_service_type: NodePort
+kubernetes_traefik_node_port_http: 30080
+kubernetes_traefik_node_port_https: 30443

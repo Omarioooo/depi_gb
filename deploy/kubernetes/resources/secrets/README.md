@@ -99,6 +99,49 @@ the `admin` user exists inside an existing broker; verify that separately.
 | `jenkins-admin-user` | Jenkins chart |
 | `jenkins-admin-password` | Jenkins chart |
 
+### `alertmanager-telegram-secret` (`monitoring`)
+
+Consumed by native Alertmanager Telegram receiver `telegram`; mounted read-only
+at `/etc/alertmanager/secrets/alertmanager-telegram-secret`.
+
+| Key | Consumer |
+| --- | --- |
+| `bot-token` | `telegram_configs.bot_token_file` |
+| `chat-id` | `telegram_configs.chat_id_file`; numeric ID for **DEPI Inventory Alerts** |
+
+Committed template:
+`deploy/kubernetes/resources/secrets/alertmanager-telegram-secret.example.yaml`.
+Copy it to `alertmanager-telegram-secret.yaml`, `chmod 600`, replace every
+`CHANGE_ME`, and leave the real file outside Git. The real `.yaml` payload is
+covered by `deploy/kubernetes/resources/secrets/*.yml`/`*.yaml` ignore rules
+(the corresponding `*.example.yaml` re-include rule applies only to examples).
+`make prep`, or `make deploy-monitoring`, applies current real Secrets; repeated
+application is idempotent. `kubectl`-only changes can be overwritten when
+`make prep` runs again unless this real file is updated too. No other chart
+resource creates `alertmanager-telegram-secret`. Real Telegram credentials must
+never be committed or printed. Rotate by replacing `bot-token` and/or `chat-id`
+in the real file, then rerun `make deploy-monitoring`.
+
+### `monitoring-basic-auth.htpasswd` (not a Secret manifest)
+
+A plain htpasswd file, not a Kubernetes YAML payload. `make deploy-monitoring`
+passes it to Helm with `--set-file basicAuth.users=...`, and the monitoring chart
+renders the `monitoring-basic-auth` Secret and Traefik Middleware in the
+`monitoring` namespace. Prometheus and Alertmanager use it for BasicAuth.
+
+- Create it once with `make monitoring-basic-auth`. The target prompts for the
+  password, writes only its bcrypt hash, uses username `admin` by default
+  (`MONITORING_BASIC_AUTH_USER`), sets mode `0600`, and refuses to overwrite an
+  existing file.
+- Default path: `deploy/kubernetes/resources/secrets/monitoring-basic-auth.htpasswd`.
+  Override with `MONITORING_BASIC_AUTH_FILE=/secure/path`.
+- Git-ignored by the `deploy/kubernetes/resources/secrets/*.htpasswd` rule. Never
+  commit it.
+- To rotate, delete the file deliberately, rerun `make monitoring-basic-auth`,
+  then `make deploy-monitoring`.
+- Helm stores the supplied hash in its release Secret in Kubernetes. The hash is
+  a credential; treat release Secret read access in `monitoring` as sensitive.
+
 ## Source of truth
 
 - PostgreSQL admin and per-service passwords: `ansible/vault/database.yml`.

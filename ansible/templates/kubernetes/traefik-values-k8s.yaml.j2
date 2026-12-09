@@ -1,0 +1,79 @@
+# GENERATED FILE - DO NOT EDIT.
+# Source of truth: ansible/inventory/{{ kubernetes_environment }}/group_vars/all.yml
+# Regenerate from ansible/:
+#   ansible-playbook -i inventory/{{ kubernetes_environment }} playbooks/render-kubernetes-config.yml
+---
+deployment:
+  kind: Deployment
+  replicas: 1
+
+service:
+  spec:
+    # The cluster's LoadBalancer implementation is the only external address.
+    type: {{ kubernetes_traefik_service_type | default('LoadBalancer') }}
+
+providers:
+  kubernetesCRD:
+    enabled: true
+    allowCrossNamespace: false
+
+  kubernetesIngress:
+    enabled: true
+    ingressClass: traefik
+{% if kubernetes_ingress_status_ip | default("") %}
+    # No cloud load balancer here (kind): report this fixed IP on Ingress status so Argo CD sees them as healthy.
+    publishedService:
+      enabled: false
+    ingressEndpoint:
+      ip: {{ kubernetes_ingress_status_ip }}
+{% endif %}
+
+  kubernetesGateway:
+    enabled: false
+
+ingressClass:
+  enabled: true
+  isDefaultClass: false
+  name: traefik
+
+api:
+  dashboard: false
+
+ports:
+  web:
+    port: 8000
+    exposedPort: 80
+{% if kubernetes_traefik_node_port_http | default('') %}
+    nodePort: {{ kubernetes_traefik_node_port_http }}
+{% endif %}
+    expose:
+      default: true
+{% if kubernetes_redirect_http_to_https %}
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+{% endif %}
+
+  websecure:
+    port: 8443
+    exposedPort: 443
+{% if kubernetes_traefik_node_port_https | default('') %}
+    nodePort: {{ kubernetes_traefik_node_port_https }}
+{% endif %}
+    expose:
+      default: true
+
+  traefik:
+    port: 8080
+    expose:
+      default: false
+
+ingressRoute:
+  dashboard:
+    enabled: false
+
+additionalArguments:
+  - "--log.level=INFO"
