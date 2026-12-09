@@ -5,11 +5,11 @@ httpRoute:
 
 argocd:
   global:
-    domain: argocd.localhost
+    domain: argocd.local
 
   configs:
     cm:
-      url: http://argocd.localhost
+      url: http://argocd.local
 
     params:
       # Traefik terminates TLS and forwards plain HTTP to argocd-server.
