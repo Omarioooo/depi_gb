@@ -6,8 +6,8 @@ network:
   domain: local
 
 hosts:
-  app: app.local
-  keycloak: keycloak.local
-  jenkins: jenkins.local
-  rabbitmq: rabbitmq.local
-  argocd: argocd.local
+  app: app.localhost
+  keycloak: keycloak.localhost
+  jenkins: jenkins.localhost
+  rabbitmq: rabbitmq.localhost
+  argocd: argocd.localhost

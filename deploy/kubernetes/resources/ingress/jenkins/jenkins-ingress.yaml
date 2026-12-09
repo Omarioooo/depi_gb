@@ -13,7 +13,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: jenkins.local
+    - host: jenkins.localhost
       http:
         paths:
           - path: /

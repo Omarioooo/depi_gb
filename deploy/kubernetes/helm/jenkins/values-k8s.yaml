@@ -17,7 +17,7 @@ controller:
     passwordKey: jenkins-admin-password
 
   # Public Jenkins URL. Agent cluster DNS remains chart-derived.
-  jenkinsUrl: http://jenkins.local
+  jenkinsUrl: http://jenkins.localhost
   replicas: 1
   numExecutors: 0
   serviceType: ClusterIP

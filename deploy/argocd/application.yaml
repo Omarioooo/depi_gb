@@ -1,21 +1,20 @@
-# Argo CD owns application workloads only. It never owns Ingress or
-# infrastructure: every Ingress is applied by the Makefile target that owns its
-# component, and every Helm release is owned by its chart.
+# Argo CD keeps the cluster matching the raw application manifests in Git.
 #
-# Ownership split (see deploy/README.md):
-#   - Helm owns every infrastructure release (Traefik, PostgreSQL, RabbitMQ,
-#     Keycloak, Jenkins, Argo CD, monitoring).
-#   - The Makefile owns namespaces, Secrets, ConfigMaps, all Ingress objects, and
-#     the application Deployments/Services applied by deploy-platform.
-#   - Argo CD is the optional reconciler for the application Deployments/Services
-#     (image-tag rollouts). It must never be given an Ingress or Helm path.
+# Helm releases (Traefik, Argo CD, PostgreSQL, RabbitMQ, Keycloak, Jenkins) are
+# installed separately from deploy/kubernetes/helm/. Argo CD does not own Helm
+# release state.
 #
-# Do not widen a source to `deploy/kubernetes/k8s`, `deploy/kubernetes/resources`,
-# `deploy/kubernetes/resources/ingress`, or `deploy/kubernetes`: those trees
-# contain Ingress or Helm-owned infrastructure and would create a second owner.
+# Apply this Application once, after the argocd namespace and the Argo CD Helm
+# release exist:
+#   kubectl apply -f deploy/argocd/application.yaml
 #
-# `make deploy-all` does not require Argo CD. `make deploy-argocd` installs it and
-# applies this Application; the Makefile applied the same manifests already.
+# Real Secret payloads are not in Git and are deliberately not a sync source.
+# Create the four component Secrets and services-secrets first; templates live
+# in deploy/kubernetes/resources/secrets/*.example.yaml (CHANGE_ME only).
+#
+# Install the Helm releases before the first sync so the postgres-provision Job
+# can reach PostgreSQL and the Ingress backends exist:
+#   deploy/kubernetes/helm/{traefik,argocd,postgresql,rabbitmq,keycloak,jenkins}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -25,13 +24,23 @@ spec:
   project: default
   sources:
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: infra
-      path: deploy/kubernetes/k8s/services
+      targetRevision: backup-shal
+      path: deploy/kubernetes/resources/namespaces
       directory: { recurse: true }
 
     - repoURL: https://github.com/Omarioooo/depi_gb.git
-      targetRevision: infra
-      path: deploy/kubernetes/k8s/gateway
+      targetRevision: backup-shal
+      path: deploy/kubernetes/resources/configs
+      directory: { recurse: true }
+
+    - repoURL: https://github.com/Omarioooo/depi_gb.git
+      targetRevision: backup-shal
+      path: deploy/kubernetes/k8s
+      directory: { recurse: true }
+
+    - repoURL: https://github.com/Omarioooo/depi_gb.git
+      targetRevision: backup-shal
+      path: deploy/kubernetes/resources/ingress
       directory: { recurse: true }
   destination:
     server: https://kubernetes.default.svc
@@ -40,9 +49,3 @@ spec:
     automated:
       prune: true
       selfHeal: true
-    retry:
-      limit: 5
-      backoff:
-        duration: 10s
-        factor: 2
-        maxDuration: 3m

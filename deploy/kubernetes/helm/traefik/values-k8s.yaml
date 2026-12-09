@@ -7,7 +7,7 @@ deployment:
 service:
   spec:
     # The cluster's LoadBalancer implementation is the only external address.
-    type: LoadBalancer
+    type: NodePort
 
 providers:
   kubernetesCRD:
@@ -17,6 +17,11 @@ providers:
   kubernetesIngress:
     enabled: true
     ingressClass: traefik
+    # No cloud load balancer here (kind): report this fixed IP on Ingress status so Argo CD sees them as healthy.
+    publishedService:
+      enabled: false
+    ingressEndpoint:
+      ip: 127.0.0.1
 
   kubernetesGateway:
     enabled: false
@@ -33,12 +38,14 @@ ports:
   web:
     port: 8000
     exposedPort: 80
+    nodePort: 30080
     expose:
       default: true
 
   websecure:
     port: 8443
     exposedPort: 443
+    nodePort: 30443
     expose:
       default: true
 
