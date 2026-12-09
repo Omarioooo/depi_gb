@@ -77,8 +77,8 @@ controller:
                   }
                 }
                 triggers {
-                  // Polls GitHub every 1 minutes; GitHub cannot call a Jenkins that is not public.
-                  scm('H/1 * * * *')
+                  // Polls GitHub every 1.5 minutes; GitHub cannot call a Jenkins that is not public.
+                  scm('H/1.5 * * * *')
                 }
               }
 
