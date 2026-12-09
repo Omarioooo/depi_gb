@@ -1,3 +1,9 @@
+# Checked-in source of truth; edit this file directly.
+# Project overrides for the Jenkins chart 5.14.10 (Jenkins 2.580.3).
+# Install with:
+#   helm upgrade --install jenkins . -n infra -f values-k8s.yaml
+#
+# The chart defaults stay in values.yaml. Do not copy values.yaml over them.
 ---
 fullnameOverride: jenkins
 
@@ -11,7 +17,7 @@ controller:
     passwordKey: jenkins-admin-password
 
   # Public Jenkins URL. Agent cluster DNS remains chart-derived.
-  jenkinsUrl: http://jenkins.local
+  jenkinsUrl: http://jenkins.localhost
   replicas: 1
   numExecutors: 0
   serviceType: ClusterIP

@@ -1,0 +1,154 @@
+# Cloud stack for one small VM (see cloud/README.md). Self-contained: uses the Docker Hub images Jenkins builds,
+# so nothing is compiled on the VM. Values come from the .env that Terraform writes next to this file.
+x-dotnet: &dotnet
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+
+x-keycloak-env: &kc
+  Keycloak__BaseUrl: http://keycloak:8080
+  Keycloak__Realm: ${KEYCLOAK_REALM}
+  Keycloak__Audience: ${KEYCLOAK_AUDIENCE}
+  Keycloak__Issuer: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    command: ["postgres", "-c", "max_connections=100", "-c", "shared_buffers=64MB"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_USERNAME: keycloak_service
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL}
+      KC_HTTP_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx640m"
+    ports:
+      - "8180:8080"
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+
+  auth-service:
+    image: mmshalll/depi-gb:auth-service-${AUTH_TAG}
+    environment:
+      <<: *kc
+      Keycloak__ClientId: ${KEYCLOAK_CLIENT_ID}
+      Keycloak__ClientSecret: ${KEYCLOAK_CLIENT_SECRET}
+      Keycloak__AdminClientId: ${KEYCLOAK_ADMIN_CLIENT_ID}
+      Keycloak__AdminClientSecret: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+    depends_on: [keycloak]
+    restart: unless-stopped
+
+  product-service:
+    <<: *dotnet
+    image: mmshalll/depi-gb:product-service-${PRODUCT_TAG}
+    environment:
+      <<: *kc
+      ConnectionStrings__Products: "Host=postgres;Database=product_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+
+  inventory-service:
+    image: mmshalll/depi-gb:inventory-service-${INVENTORY_TAG}
+    environment:
+      <<: *kc
+      ConnectionStrings__Inventory: "Host=postgres;Database=inventory_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      Services__Product: http://product-service:8080
+      RabbitMq__Host: rabbitmq
+      RabbitMq__User: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      product-service: { condition: service_started }
+    restart: unless-stopped
+
+  supplier-service:
+    <<: *dotnet
+    image: mmshalll/depi-gb:supplier-service-${SUPPLIER_TAG}
+    environment:
+      <<: *kc
+      ConnectionStrings__Suppliers: "Host=postgres;Database=supplier_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+
+  procurement-service:
+    image: mmshalll/depi-gb:procurement-service-${PROCUREMENT_TAG}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/procurement_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SERVICES_INVENTORY: http://inventory-service:8080
+      KEYCLOAK_BASE_URL: http://keycloak:8080
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE}
+      KEYCLOAK_ISSUER: "${KEYCLOAK_PUBLIC_URL}/realms/${KEYCLOAK_REALM}"
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    depends_on:
+      postgres: { condition: service_healthy }
+      inventory-service: { condition: service_started }
+    restart: unless-stopped
+
+  reporting-service:
+    image: mmshalll/depi-gb:reporting-service-${REPORTING_TAG}
+    environment:
+      <<: *kc
+      Services__Product: http://product-service:8080
+      Services__Inventory: http://inventory-service:8080
+    depends_on:
+      product-service: { condition: service_started }
+      inventory-service: { condition: service_started }
+    restart: unless-stopped
+
+  notification-service:
+    image: mmshalll/depi-gb:notification-service-${NOTIFICATION_TAG}
+    environment:
+      <<: *kc
+      ConnectionStrings__Notifications: "Host=postgres;Database=notification_db;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__User: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      Notification__MaxDeliveries: 5
+      Notification__RetryDelaySeconds: 2
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    restart: unless-stopped
+
+  gateway:
+    image: mmshalll/depi-gb:gateway-${GATEWAY_TAG}
+    ports:
+      - "80:8080"
+    depends_on: [auth-service, product-service, inventory-service, supplier-service, procurement-service, reporting-service, notification-service]
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

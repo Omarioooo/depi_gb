@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DEPI-GB Smart Inventory Management System</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --paper: #f6f4ee; --card: #ffffff; --ink: #14233b; --muted: #55627a; --line: #d9d6ca;
+    --navy: #17325c; --teal: #0e7c86; --amber: #d98b1f; --sage: #4f8a5b; --plum: #6a4c93; --rust: #c4553a;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #e7e4da; font: 14px/1.4 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; color: var(--ink); padding: 24px; }
+  .sheet { width: 1600px; margin: 0 auto; background: var(--paper); border: 1px solid var(--line); padding: 28px 32px 32px; }
+  h1, h2, h3 { font-family: Fraunces, Georgia, "Times New Roman", serif; font-weight: 700; letter-spacing: -0.01em; }
+
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin-bottom: 22px; }
+  header .brand { font: 700 15px/1.2 Fraunces, Georgia, serif; color: var(--navy); }
+  header .brand b { display: block; font-size: 40px; letter-spacing: -0.03em; }
+  header h1 { font-size: 46px; line-height: 1.05; text-align: center; flex: 1; }
+  header p { font-size: 16px; color: var(--muted); text-align: center; margin-top: 6px; }
+  header p em { color: var(--teal); font-style: normal; font-weight: 600; }
+  header .meta { width: 220px; text-align: right; color: var(--muted); font-size: 12.5px; }
+
+  .row { display: grid; gap: 18px; }
+  .top { grid-template-columns: repeat(4, 1fr); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px 16px 22px; position: relative; }
+  .card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; border-radius: 10px 0 0 10px; background: var(--c, var(--navy)); }
+  .card h2 { font-size: 19px; color: var(--c, var(--navy)); margin-bottom: 8px; }
+  .card ul { padding-left: 17px; }
+  .card li { margin: 3px 0; }
+  .card .lead { font-weight: 600; margin-bottom: 4px; }
+
+  .arch { margin: 20px 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px 20px; }
+  .arch h2 { font-size: 20px; margin-bottom: 14px; }
+  .flow { display: grid; grid-template-columns: 130px 24px 150px 24px 150px 24px 190px 24px 1fr; align-items: stretch; gap: 0; }
+  .node { border: 1.5px solid var(--navy); border-radius: 10px; padding: 10px 10px; text-align: center; background: #fbfaf6; display: flex; flex-direction: column; justify-content: center; }
+  .node b { font-size: 14px; display: block; }
+  .node small { color: var(--muted); font-size: 12px; }
+  .arrow { display: flex; align-items: center; justify-content: center; color: var(--amber); font-size: 22px; font-weight: 700; }
+  .services { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .svc { border: 1px solid var(--line); border-left: 4px solid var(--teal); border-radius: 6px; padding: 5px 8px; background: #fff; font-size: 12.5px; }
+  .svc b { display: block; font-size: 13px; }
+  .svc span { color: var(--muted); }
+  .data { display: grid; grid-template-rows: repeat(3, 1fr); gap: 6px; }
+  .data .node { padding: 6px 8px; }
+  .side { margin-top: 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; font-size: 13px; color: var(--muted); }
+  .side div { border-top: 2px solid var(--amber); padding-top: 6px; }
+  .side b { color: var(--ink); }
+
+  .bottom { grid-template-columns: 1.05fr 1.25fr 1.2fr 1fr; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px 6px; }
+  .chip { font-size: 12.5px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: #faf9f5; }
+  .chip b { color: var(--c, var(--navy)); font-weight: 600; margin-right: 4px; }
+  .stackrow { margin: 7px 0; }
+  .stackrow .k { font-size: 12px; color: var(--muted); display: block; margin-bottom: 3px; }
+
+  .pipe { display: flex; flex-direction: column; gap: 6px; }
+  .step { display: flex; gap: 10px; align-items: baseline; }
+  .step i { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--c, var(--sage)); color: #fff; font: 600 12px/22px "IBM Plex Sans", sans-serif; text-align: center; font-style: normal; }
+  .step span { font-size: 13px; }
+
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 14px; }
+  .stat b { display: block; font: 700 26px/1 Fraunces, Georgia, serif; color: var(--c, var(--navy)); }
+  .stat span { font-size: 12.5px; color: var(--muted); }
+
+  footer { margin-top: 18px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; text-align: center; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px; }
+  footer b { display: block; color: var(--ink); font-size: 13px; }
+
+  @media print { body { background: none; padding: 0; } }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+<header>
+  <div class="brand"><b>DEPI</b>Digital Egypt Pioneers Initiative</div>
+  <div>
+    <h1>DEPI-GB Smart Inventory</h1>
+    <p>A microservice inventory platform that <em>installs with one command</em> and ships changes by itself</p>
+  </div>
+  <div class="meta">Project infographic<br>Branch <b>infra</b> · github.com/Omarioooo/depi_gb</div>
+</header>
+
+<div class="row top">
+  <section class="card" style="--c: var(--navy)">
+    <h2>Project overview</h2>
+    <p class="lead">Smart Inventory Management System</p>
+    <ul>
+      <li>Products, stock, suppliers, purchase orders</li>
+      <li>7 backend services + an nginx gateway</li>
+      <li>Sign-in with Keycloak, two roles</li>
+      <li>Runs on Docker Compose or Kubernetes</li>
+    </ul>
+  </section>
+  <section class="card" style="--c: var(--amber)">
+    <h2>The problem</h2>
+    <p class="lead">Stock tracking that falls apart as you grow</p>
+    <ul>
+      <li>Stock levels live in several places</li>
+      <li>Low stock is noticed too late</li>
+      <li>Purchase orders and receipts handled by hand</li>
+      <li>Anyone can change anything</li>
+    </ul>
+  </section>
+  <section class="card" style="--c: var(--teal)">
+    <h2>The solution</h2>
+    <p class="lead">One dashboard, one source of truth</p>
+    <ul>
+      <li>Each service owns its own database</li>
+      <li>Stock movements raise events automatically</li>
+      <li>Managers edit; staff operate and view</li>
+      <li>Reports and CSV exports on request</li>
+    </ul>
+  </section>
+  <section class="card" style="--c: var(--plum)">
+    <h2>Core features</h2>
+    <ul>
+      <li>Product and supplier records</li>
+      <li>Inventory: locations, stock, movements</li>
+      <li>Purchase orders and goods receipts</li>
+      <li>Low-stock alerts (RabbitMQ events)</li>
+      <li>Reports and CSV export</li>
+    </ul>
+  </section>
+</div>
+
+<section class="arch">
+  <h2>End-to-end system architecture</h2>
+  <div class="flow">
+    <div class="node"><b>User</b><small>Browser</small></div>
+    <div class="arrow">›</div>
+    <div class="node"><b>Dashboard</b><small>React 19 + Vite, served by the gateway</small></div>
+    <div class="arrow">›</div>
+    <div class="node"><b>Traefik</b><small>Ingress, the only way in</small><small>app.local</small></div>
+    <div class="arrow">›</div>
+    <div class="node"><b>Gateway (nginx)</b><small>Routes /api/*, rate limit, JSON errors</small></div>
+    <div class="arrow">›</div>
+    <div class="services">
+      <div class="svc"><b>auth</b><span>Keycloak sign-in</span></div>
+      <div class="svc"><b>product</b><span>.NET 10</span></div>
+      <div class="svc"><b>inventory</b><span>stock, outbox</span></div>
+      <div class="svc"><b>supplier</b><span>.NET 10</span></div>
+      <div class="svc"><b>procurement</b><span>Spring Boot</span></div>
+      <div class="svc"><b>notification</b><span>alerts</span></div>
+      <div class="svc"><b>reporting</b><span>reports, CSV</span></div>
+      <div class="svc" style="border-left-color: var(--amber)"><b>Each on :8080</b><span>/health, /metrics</span></div>
+    </div>
+  </div>
+  <div class="side">
+    <div><b>Data:</b> PostgreSQL, one database and one login role per service. Keycloak keeps its own database.</div>
+    <div><b>Events:</b> inventory publishes stock events through an outbox to RabbitMQ; notification consumes them and raises alerts.</div>
+    <div><b>Security:</b> services check the Keycloak token and the role (<b>manager</b> or <b>staff</b>) themselves.</div>
+  </div>
+</section>
+
+<div class="row bottom">
+  <section class="card" style="--c: var(--sage)">
+    <h2>Delivery pipeline</h2>
+    <div class="pipe">
+      <div class="step"><i>1</i><span>Push to GitHub</span></div>
+      <div class="step"><i>2</i><span>Jenkins polls every 5 minutes, finds changed services</span></div>
+      <div class="step"><i>3</i><span>Tests, then Kaniko builds and pushes to Docker Hub</span></div>
+      <div class="step"><i>4</i><span>Jenkins commits the new image tag <small>[skip ci]</small></span></div>
+      <div class="step"><i>5</i><span>Argo CD syncs the cluster from Git</span></div>
+    </div>
+  </section>
+
+  <section class="card" style="--c: var(--navy)">
+    <h2>Technology stack</h2>
+    <div class="stackrow"><span class="k">Application</span><div class="chips"><span class="chip"><b>.NET 10</b>ASP.NET Core, EF Core</span><span class="chip"><b>Java 21</b>Spring Boot 3.5</span><span class="chip"><b>React 19</b>TypeScript, Vite</span></div></div>
+    <div class="stackrow"><span class="k">Platform</span><div class="chips"><span class="chip"><b>PostgreSQL</b></span><span class="chip"><b>RabbitMQ</b></span><span class="chip"><b>Keycloak 26</b></span><span class="chip"><b>nginx</b></span></div></div>
+    <div class="stackrow"><span class="k">Operations</span><div class="chips"><span class="chip"><b>kind</b>Kubernetes</span><span class="chip"><b>Helm</b>7 charts</span><span class="chip"><b>Traefik</b></span><span class="chip"><b>Argo CD</b></span><span class="chip"><b>Jenkins</b></span><span class="chip"><b>Ansible</b></span><span class="chip"><b>Terraform</b>AWS EKS design</span></div></div>
+    <div class="stackrow"><span class="k">Observability</span><div class="chips"><span class="chip"><b>Prometheus</b></span><span class="chip"><b>Grafana</b></span><span class="chip"><b>Alertmanager</b>to Telegram</span></div></div>
+  </section>
+
+  <section class="card" style="--c: var(--rust)">
+    <h2>One command to deploy</h2>
+    <div class="pipe">
+      <div class="step"><i style="--c: var(--rust)">1</i><span><b>make prep</b>: namespaces, secrets, configs</span></div>
+      <div class="step"><i style="--c: var(--rust)">2</i><span><b>deploy-traefik</b>, <b>deploy-db</b>, <b>deploy-rabbitmq</b></span></div>
+      <div class="step"><i style="--c: var(--rust)">3</i><span><b>deploy-keycloak</b>: realm, clients, roles (Ansible)</span></div>
+      <div class="step"><i style="--c: var(--rust)">4</i><span><b>deploy-platform</b>: services, gateway, Ingress</span></div>
+      <div class="step"><i style="--c: var(--rust)">5</i><span><b>make verify</b>: ready replicas, health, Ingress</span></div>
+    </div>
+    <p style="margin-top:8px;color:var(--muted);font-size:12.5px">Optional: Jenkins, Argo CD, monitoring.</p>
+  </section>
+
+  <section class="card" style="--c: var(--teal)">
+    <h2>By the numbers</h2>
+    <div class="stats">
+      <div class="stat" style="--c: var(--navy)"><b>7</b><span>backend services</span></div>
+      <div class="stat" style="--c: var(--teal)"><b>5</b><span>service databases</span></div>
+      <div class="stat" style="--c: var(--plum)"><b>2</b><span>user roles</span></div>
+      <div class="stat" style="--c: var(--amber)"><b>5</b><span>Kubernetes namespaces</span></div>
+      <div class="stat" style="--c: var(--sage)"><b>7</b><span>Helm charts</span></div>
+      <div class="stat" style="--c: var(--rust)"><b>1</b><span>command to deploy</span></div>
+    </div>
+  </section>
+</div>
+
+<footer>
+  <div><b>Cluster</b>kind, ports 80 and 443</div>
+  <div><b>Source code</b>backend, frontend, gateway</div>
+  <div><b>Databases</b>PostgreSQL + seed data</div>
+  <div><b>Messaging</b>RabbitMQ events</div>
+  <div><b>Automation</b>Makefile, Ansible</div>
+  <div><b>Delivery</b>Jenkins + Argo CD</div>
+  <div><b>Documentation</b>README, audit report</div>
+</footer>
+
+</div>
+</body>
+</html>

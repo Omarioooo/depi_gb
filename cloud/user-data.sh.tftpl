@@ -1,0 +1,58 @@
+#!/bin/bash
+# First-boot setup, written by Terraform. Log: /var/log/depi-setup.log
+set -euxo pipefail
+exec > >(tee -a /var/log/depi-setup.log) 2>&1
+
+# 2 GB swap: the VM has only 4 GB of RAM.
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+dnf install -y docker
+systemctl enable --now docker
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 \
+  -o /usr/local/lib/docker/cli-plugins/docker-compose
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+usermod -aG docker ec2-user
+
+mkdir -p /opt/depi
+cd /opt/depi
+echo '${compose_b64}' | base64 -d | gunzip > docker-compose.yml
+echo '${initdb_b64}' | base64 -d | gunzip > init-db.sh
+chmod +x init-db.sh
+
+umask 077
+cat > .env <<'ENVEOF'
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=${postgres_password}
+KEYCLOAK_DB_PASSWORD=${keycloak_db_password}
+KEYCLOAK_ADMIN_USERNAME=admin
+KEYCLOAK_ADMIN_PASSWORD=${keycloak_admin_password}
+KEYCLOAK_PUBLIC_URL=${keycloak_url}
+KEYCLOAK_REALM=inventory-realm
+KEYCLOAK_AUDIENCE=inventory-app
+KEYCLOAK_CLIENT_ID=inventory-client
+KEYCLOAK_ADMIN_CLIENT_ID=inventory-admin-client
+# Filled in after the Keycloak realm exists (see cloud/README.md), then: docker compose up -d auth-service
+KEYCLOAK_CLIENT_SECRET=pending
+KEYCLOAK_ADMIN_CLIENT_SECRET=pending
+RABBITMQ_USER=admin
+RABBITMQ_PASSWORD=${rabbitmq_password}
+AUTH_TAG=${tags["auth"]}
+PRODUCT_TAG=${tags["product"]}
+INVENTORY_TAG=${tags["inventory"]}
+SUPPLIER_TAG=${tags["supplier"]}
+PROCUREMENT_TAG=${tags["procurement"]}
+REPORTING_TAG=${tags["reporting"]}
+NOTIFICATION_TAG=${tags["notification"]}
+GATEWAY_TAG=${tags["gateway"]}
+ENVEOF
+chown ec2-user:ec2-user .env docker-compose.yml init-db.sh
+
+docker compose up -d
+echo "depi setup finished"
