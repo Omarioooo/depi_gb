@@ -18,8 +18,10 @@ The `keycloak` role:
 - creates or updates the `inventory-realm` realm;
 - creates the realm roles and the two application clients;
 - grants the admin API client its `realm-management` roles;
-- reads the generated client secrets and syncs the runtime Auth Service
-  settings into the untracked `.env`.
+- reads the generated client secrets;
+- syncs the runtime Auth Service settings into the untracked `.env`, or into
+  the Ansible-owned Kubernetes Secret `services/keycloak-client-secrets` when
+  `keycloak_sync_kubernetes=true`.
 
 ## Layout
 
@@ -52,7 +54,8 @@ ansible/
 │   │       ├── roles.yml
 │   │       ├── clients.yml
 │   │       ├── admin_client_roles.yml
-│   │       └── auth_env.yml
+│   │       ├── auth_env.yml
+│   │       └── kubernetes_secrets.yml
 │   └── postgres/
 │       ├── defaults/
 │       │   └── main.yml
@@ -138,18 +141,34 @@ secret store rather than writing a host file.
 
 ### Kubernetes synchronization
 
-Set `-e keycloak_sync_kubernetes=true` (or run `make deploy-keycloak`, which
-sets it) to write the generated secrets to a dedicated Kubernetes Secret. This
-role is the only writer; `make prep` does not touch it. `auth-service` is
-restarted only when a value changes.
+Run `make deploy-keycloak` (recommended), or pass
+`-e keycloak_sync_kubernetes=true` together with
+`-e keycloak_sync_auth_env=false`, to write the generated secrets to the
+dedicated Kubernetes Secret. This role is the only writer; `make prep` does not
+touch the Secret and no static manifest defines it.
+
+The task stores two checksum annotations on the Secret. Neither contains a
+secret value:
+
+- `inventory/keycloak-client-secrets-checksum` — checksum of the values the role
+  most recently wrote;
+- `inventory/keycloak-client-secrets-rollout` — checksum whose `auth-service`
+  rollout completed successfully.
+
+`auth-service` is restarted only when the rollout annotation does not match the
+current checksum. The rollout annotation is written only after
+`kubectl rollout status` succeeds, so a failed or interrupted restart is retried
+on the next run instead of being skipped as “unchanged”. When the Deployment
+does not exist yet, the role records the checksum as processed and skips the
+restart; the first pods read the Secret when they start.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `keycloak_kubernetes_client_secret_name` | `keycloak-client-secrets` | Secret name in the services namespace. |
 | `keycloak_kubernetes_client_secret_namespace` | `services` | Secret namespace. |
 | `keycloak_kubernetes_auth_namespace` | `services` | Namespace of the consumer Deployment. |
-| `keycloak_kubernetes_auth_deployment` | `auth-service` | Deployment restarted when a secret changes. |
-| `keycloak_kubernetes_restart_consumers` | `true` | Restart the consumer on change. |
+| `keycloak_kubernetes_auth_deployment` | `auth-service` | Deployment restarted when a checksum has not completed a rollout. |
+| `keycloak_kubernetes_restart_consumers` | `true` | Restart the consumer when required. |
 
 The Secret keys are `KEYCLOAK_CLIENT_SECRET` and `KEYCLOAK_ADMIN_CLIENT_SECRET`;
 values are piped to `kubectl` via `stdin`, never printed, and protected with

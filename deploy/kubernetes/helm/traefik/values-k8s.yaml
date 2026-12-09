@@ -1,15 +1,15 @@
-# Checked-in source of truth; edit this file directly.
----
+
 deployment:
   kind: Deployment
   replicas: 1
 
 service:
   spec:
-    # The cluster's LoadBalancer implementation is the only external address.
-    type: NodePort
+    type: LoadBalancer
 
+# Enables Kubernetes resource discovery.
 providers:
+  # CRD handles IngressRoute/Middleware.
   kubernetesCRD:
     enabled: true
     allowCrossNamespace: false
@@ -17,24 +17,25 @@ providers:
   kubernetesIngress:
     enabled: true
     ingressClass: traefik
-    # No cloud load balancer here (kind): report this fixed IP on Ingress status so Argo CD sees them as healthy.
     publishedService:
-      enabled: false
-    ingressEndpoint:
-      ip: 127.0.0.1
+      enabled: true
 
   kubernetesGateway:
     enabled: false
 
+# Defines which Kubernetes Ingress resources Traefik should handle.
 ingressClass:
   enabled: true
   isDefaultClass: false
   name: traefik
 
+# Enables Dashboard.
 api:
-  dashboard: false
+  dashboard: true
 
+# Configures HTTP/HTTPS entry points and their external Service ports.
 ports:
+  # HTTP
   web:
     port: 8000
     exposedPort: 80
@@ -42,6 +43,7 @@ ports:
     expose:
       default: true
 
+  # HTTPS
   websecure:
     port: 8443
     exposedPort: 443
@@ -49,14 +51,57 @@ ports:
     expose:
       default: true
 
+  # Internal API port.
   traefik:
     port: 8080
     expose:
       default: false
 
+# Exposes the Dashboard.
 ingressRoute:
   dashboard:
-    enabled: false
+    enabled: true
+    matchRule: "Host(`traefik.local`)"
+    entryPoints:
+      - web
+    middlewares:
+      - name: dashboard-auth
 
-additionalArguments:
-  - "--log.level=INFO"
+# Creates the authentication Secret and Middleware.
+extraObjects:
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: dashboard-auth-secret
+      namespace: traefik
+    type: kubernetes.io/basic-auth
+    stringData:
+      username: admin
+      password: "admin"
+
+  - apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: dashboard-auth
+      namespace: traefik
+    spec:
+      basicAuth:
+        secret: dashboard-auth-secret
+
+# Default TLS certificate.
+tlsStore:
+  default:
+    defaultCertificate:
+      secretName: traefik-local-tls
+
+# Controls Traefik logging verbosity.
+log:
+  level: INFO
+
+accessLog:
+  enabled: true
+
+# Enables Prometheus for Metrics.
+metrics:
+  prometheus:
+    enabled: true
