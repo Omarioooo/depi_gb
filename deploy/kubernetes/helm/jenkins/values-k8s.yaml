@@ -66,7 +66,7 @@ controller:
                     scm {
                       git {
                         remote { url('https://github.com/Omarioooo/depi_gb.git') }
-                        branches('*/backup-shal')
+                        branches('*/infra')
                       }
                     }
                     scriptPath('ci/Jenkinsfile')
@@ -74,8 +74,8 @@ controller:
                   }
                 }
                 triggers {
-                  // Polls GitHub every 1.5 minutes; GitHub cannot call a Jenkins that is not public.
-                  scm('H/1.5 * * * *')
+                  // Polls GitHub every 2 minutes; GitHub cannot call a Jenkins that is not public.
+                  scm('H/2 * * * *')
                 }
               }
 

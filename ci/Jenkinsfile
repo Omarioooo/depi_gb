@@ -13,7 +13,7 @@
 
 def IMAGE_REPO = 'mmshalll/depi-gb'
 def GIT_REPO = 'github.com/Omarioooo/depi_gb.git'
-def BRANCH = 'backup-shal'
+def BRANCH = 'infra'
 
 // name = image name and Deployment name. paths = a change under any of them rebuilds the service.
 // context and dockerfile (relative to the context) match docker-compose.yml. test = null when there is no test project.
