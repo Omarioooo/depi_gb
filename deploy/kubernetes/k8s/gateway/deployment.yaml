@@ -16,7 +16,7 @@ spec:
       containers:
       - name: gateway
         # nginx: serves the dashboard and routes /api to the services (built from gateway/Dockerfile).
-        image: mmshalll/depi-gb:gateway-c1332a6
+        image: mmshalll/depi-gb:gateway-c0ec895
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
