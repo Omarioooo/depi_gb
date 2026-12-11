@@ -1,22 +1,31 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Icon } from "./Icon";
 
 /** A native <dialog>, so focus trapping and Escape-to-close come from the browser. */
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide, small }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; small?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     ref.current?.showModal();
   }, []);
 
   return (
-    <dialog ref={ref} className={wide ? "modal wide" : "modal"} onClose={onClose} aria-labelledby="modal-title">
+    <dialog
+      ref={ref}
+      className={`modal${wide ? " wide" : ""}${small ? " small" : ""}`}
+      onClose={onClose}
+      // A click on the backdrop lands on the dialog element itself, not on its content.
+      onMouseDown={(e) => e.target === ref.current && ref.current.close()}
+      aria-labelledby={titleId}
+    >
       <header>
-        <h2 id="modal-title">{title}</h2>
-        <button className="ghost" onClick={onClose} aria-label="Close">
-          ✕
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <Icon name="close" size={16} />
         </button>
       </header>
-      {children}
+      <div className="modal-body">{children}</div>
     </dialog>
   );
 }
@@ -25,7 +34,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 export function FormError({ message }: { message?: string }) {
   return message ? (
     <p className="form-error" role="alert">
-      {message}
+      <Icon name="alert" size={16} />
+      <span>{message}</span>
     </p>
   ) : null;
 }
