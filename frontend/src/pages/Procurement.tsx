@@ -3,20 +3,55 @@ import { useSearchParams } from "react-router-dom";
 import { api, query, useApi, when, type ApiError, type GoodsReceipt, type OrderStatus, type Page, type PurchaseOrder, type Supplier } from "../api";
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
+import { Icon } from "../components/Icon";
 import { FormError, Modal } from "../components/Modal";
+import { Badge, PageHeader, useConfirm, useToast, type Tone } from "../components/ui";
 import { LocationSelect, newKey, useProducts, type Catalog } from "./Inventory";
 
-const STATUS: Record<OrderStatus, { label: string; tag: string }> = {
+const STATUS: Record<OrderStatus, { label: string; tag: Tone }> = {
   Draft: { label: "Draft", tag: "off" },
-  Submitted: { label: "Submitted", tag: "warn" },
-  Approved: { label: "Approved", tag: "ok" },
+  Submitted: { label: "Awaiting approval", tag: "warn" },
+  Approved: { label: "Approved", tag: "info" },
   PartiallyReceived: { label: "Partially received", tag: "warn" },
   Completed: { label: "Completed", tag: "ok" },
   Cancelled: { label: "Cancelled", tag: "bad" },
 };
-const RECEIPT_TAG: Record<GoodsReceipt["status"], string> = { Applied: "ok", Pending: "warn", Failed: "bad" };
+const RECEIPT_TAG: Record<GoodsReceipt["status"], Tone> = { Applied: "ok", Pending: "warn", Failed: "bad" };
 
 const shortId = (id: string) => id.slice(0, 8).toUpperCase();
+
+/** Received vs ordered, as a bar plus text. */
+function Progress({ received, ordered }: { received: number; ordered: number }) {
+  const pct = ordered ? Math.min(100, (received / ordered) * 100) : 0;
+  return (
+    <span className="progress">
+      <span className="bar-track"><span className={`bar-fill ${pct >= 100 ? "fill-ok" : ""}`} style={{ width: `${pct}%` }} /></span>
+      <span>{received.toLocaleString()} / {ordered.toLocaleString()}</span>
+    </span>
+  );
+}
+
+const STEPS = ["Draft", "Submitted", "Approved", "Receiving", "Completed"];
+function stepIndex(status: OrderStatus) {
+  return { Draft: 0, Submitted: 1, Approved: 2, PartiallyReceived: 3, Completed: 4, Cancelled: -1 }[status];
+}
+/** Where an order is in its life: draft, approval, receiving, done. */
+function OrderSteps({ status }: { status: OrderStatus }) {
+  const at = stepIndex(status);
+  return (
+    <ol className="steps" aria-label="Order progress">
+      {STEPS.map((label, i) => (
+        <li key={label} className={status === "Cancelled" ? "" : i < at || status === "Completed" ? "done" : i === at ? "current done" : ""}>
+          <span className="node">{(i < at || status === "Completed") && status !== "Cancelled" ? <Icon name="check" size={12} /> : null}</span>
+          {label}
+        </li>
+      ))}
+      {status === "Cancelled" && (
+        <li className="stopped"><span className="node"><Icon name="close" size={12} /></span>Cancelled</li>
+      )}
+    </ol>
+  );
+}
 
 // shortcut: loads the first 100 suppliers for the picker and for showing names, like useProducts.
 function useSuppliers() {
@@ -31,7 +66,7 @@ export function Procurement() {
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string>();
+  const toast = useToast();
   const suppliers = useSuppliers();
   const catalog = useProducts();
   const get = (key: string) => params.get(key) ?? "";
@@ -56,37 +91,30 @@ export function Procurement() {
 
   const columns: Column<PurchaseOrder>[] = [
     { header: "Order", cell: (o) => <code>{shortId(o.id)}</code> },
-    { header: "Supplier", cell: (o) => suppliers.name(o.supplierId) },
-    { header: "Status", cell: (o) => <span className={`tag ${STATUS[o.status].tag}`}>{STATUS[o.status].label}</span> },
+    { header: "Supplier", cell: (o) => <strong>{suppliers.name(o.supplierId)}</strong> },
+    { header: "Status", cell: (o) => <Badge tone={STATUS[o.status].tag}>{STATUS[o.status].label}</Badge> },
     {
       header: "Received",
-      cell: (o) => {
-        const ordered = o.lines.reduce((sum, l) => sum + l.quantityOrdered, 0);
-        const received = o.lines.reduce((sum, l) => sum + l.quantityReceived, 0);
-        return `${received} / ${ordered} (${o.lines.length} line${o.lines.length === 1 ? "" : "s"})`;
-      },
+      cell: (o) => (
+        <>
+          <Progress received={o.lines.reduce((sum, l) => sum + l.quantityReceived, 0)} ordered={o.lines.reduce((sum, l) => sum + l.quantityOrdered, 0)} />
+          <span className="sub">{o.lines.length} line{o.lines.length === 1 ? "" : "s"}</span>
+        </>
+      ),
     },
-    { header: "Created", cell: (o) => when(o.createdAt) },
-    { header: "Created by", cell: (o) => o.createdBy ?? "—" },
-    { header: "", align: "right", cell: (o) => <button onClick={() => setOpenId(o.id)}>Open</button> },
+    { header: "Created", cell: (o) => <>{when(o.createdAt)}<span className="sub">by {o.createdBy ?? "—"}</span></> },
+    { header: "", align: "right", cell: (o) => <button className="sm" onClick={() => setOpenId(o.id)}>Open</button> },
   ];
 
   return (
     <>
-      <div className="page-head">
-        <h1>Purchase orders</h1>
+      <PageHeader title="Purchase orders" description="Order from suppliers, approve, and receive goods into stock.">
         {user?.isManager && (
           <button className="primary" onClick={() => setCreating(true)}>
-            New purchase order
+            <Icon name="plus" size={16} /> New purchase order
           </button>
         )}
-      </div>
-
-      {notice && (
-        <p className="banner" role="status">
-          {notice}
-        </p>
-      )}
+      </PageHeader>
 
       <form className="filters" onSubmit={search} key={params.toString()}>
         <select name="supplierId" defaultValue={get("supplierId")} aria-label="Supplier">
@@ -111,7 +139,12 @@ export function Procurement() {
         <label className="inline">
           To <input type="date" name="to" defaultValue={get("to")} />
         </label>
-        <button type="submit">Search</button>
+        <button type="submit" className="primary">Apply</button>
+        {params.size > 0 && (
+          <button type="button" className="ghost" onClick={() => setParams({})}>
+            Clear
+          </button>
+        )}
       </form>
 
       <DataTable
@@ -121,7 +154,8 @@ export function Procurement() {
         loading={list.loading}
         error={list.error}
         onRetry={list.reload}
-        empty="No purchase orders match these filters."
+        empty={params.size ? "No purchase orders match these filters" : "No purchase orders yet"}
+        emptyAction={user?.isManager && !params.size ? <button className="primary" onClick={() => setCreating(true)}>Create the first order</button> : undefined}
         page={list.data && { ...list.data, onPage: goTo }}
       />
 
@@ -132,7 +166,7 @@ export function Procurement() {
           onClose={() => setCreating(false)}
           onSaved={(o) => {
             setCreating(false);
-            setNotice(`Order ${shortId(o.id)} was created as a draft.`);
+            toast.success(`Order ${shortId(o.id)} was created as a draft.`);
             list.reload();
             setOpenId(o.id);
           }}
@@ -226,14 +260,14 @@ function OrderForm({ suppliers, catalog, onClose, onSaved }: { suppliers: Suppli
                 value={line.quantity}
                 onChange={(e) => setLine(i, { quantity: e.target.value })}
               />
-              <button type="button" className="ghost" aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-                Remove
+              <button type="button" className="icon-btn" aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
+                <Icon name="trash" size={16} />
               </button>
             </div>
           ))}
           <div>
             <button type="button" disabled={lines.length >= 100} onClick={() => setLines([...lines, { productId: "", quantity: "" }])}>
-              Add line
+              <Icon name="plus" size={14} /> Add line
             </button>
           </div>
         </fieldset>
@@ -276,13 +310,20 @@ function OrderDetail({
   const [receiving, setReceiving] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const confirm = useConfirm();
 
   async function act(action: "submit" | "approve" | "cancel") {
-    if (action === "cancel" && !confirm("Cancel this purchase order? It stays in the history.")) return;
+    if (
+      action === "cancel" &&
+      !(await confirm({ title: "Cancel this order?", message: "The order stays in the history but can no longer be received.", confirmLabel: "Cancel order" }))
+    )
+      return;
     setBusy(true);
     setError(undefined);
     try {
       await api.post(`/api/purchase-orders/${id}/${action}`);
+      toast.success({ submit: "Order submitted for approval.", approve: "Order approved.", cancel: "Order cancelled." }[action]);
       order.reload();
       onChanged();
     } catch (e) {
@@ -301,6 +342,7 @@ function OrderDetail({
         <DataTable columns={[]} rows={[]} rowKey={() => ""} loading={order.loading} error={order.error} onRetry={order.reload} />
       ) : (
         <>
+          <OrderSteps status={o.status} />
           <dl className="facts">
             <div>
               <dt>Supplier</dt>
@@ -309,7 +351,7 @@ function OrderDetail({
             <div>
               <dt>Status</dt>
               <dd>
-                <span className={`tag ${STATUS[o.status].tag}`}>{STATUS[o.status].label}</span>
+                <Badge tone={STATUS[o.status].tag}>{STATUS[o.status].label}</Badge>
               </dd>
             </div>
             <div>
@@ -334,7 +376,7 @@ function OrderDetail({
             )}
           </dl>
 
-          <div className="row-actions">
+          <div className="page-actions">
             {status === "Draft" && user?.canOperate && (
               <button className="primary" disabled={busy} onClick={() => act("submit")}>
                 Submit
@@ -347,12 +389,12 @@ function OrderDetail({
             )}
             {canReceive && (
               <button className="primary" onClick={() => setReceiving(true)}>
-                Receive goods
+                <Icon name="inbox" size={16} /> Receive goods
               </button>
             )}
             {(status === "Draft" || status === "Submitted" || status === "Approved") && user?.isManager && (
               <button className="danger" disabled={busy} onClick={() => act("cancel")}>
-                Cancel order
+                <Icon name="close" size={14} /> Cancel order
               </button>
             )}
           </div>
@@ -365,7 +407,7 @@ function OrderDetail({
                 { header: "#", cell: (l) => l.lineNo },
                 { header: "Product", cell: (l) => catalog.name(l.productId) },
                 { header: "Ordered", align: "right", cell: (l) => l.quantityOrdered },
-                { header: "Received", align: "right", cell: (l) => l.quantityReceived },
+                { header: "Received", cell: (l) => <Progress received={l.quantityReceived} ordered={l.quantityOrdered} /> },
               ]}
               rows={o.lines}
               rowKey={(l) => l.id}
@@ -384,9 +426,9 @@ function OrderDetail({
                 {
                   header: "Status",
                   cell: (r: GoodsReceipt) => (
-                    <span className={`tag ${RECEIPT_TAG[r.status]}`} title={r.lastError ?? undefined}>
-                      {r.status === "Applied" ? "In stock" : r.status}
-                    </span>
+                    <Badge tone={RECEIPT_TAG[r.status]} title={r.lastError ?? undefined}>
+                      {r.status === "Applied" ? "Added to stock" : r.status === "Pending" ? "Updating stock" : "Stock update failed"}
+                    </Badge>
                   ),
                 },
               ]}
@@ -395,8 +437,8 @@ function OrderDetail({
               empty="Nothing received yet."
             />
             {o.receipts.some((r) => r.status !== "Applied") && (
-              <p className="banner error" role="status" style={{ marginTop: 8 }}>
-                A receipt has not reached inventory yet. Its stock is not counted until it is retried successfully. Hover its status for the reason.
+              <p className="banner warn" role="status" style={{ marginTop: 8 }}>
+                A receipt has not reached inventory yet, so its stock is not counted. Open "Receive goods" and press Retry to finish it.
               </p>
             )}
           </section>
@@ -425,6 +467,7 @@ function OrderDetail({
  */
 function ReceiveForm({ order, catalog, onClose, onDone }: { order: OrderDetails; catalog: Catalog; onClose: () => void; onDone: () => void }) {
   const [idempotencyKey] = useState(newKey);
+  const toast = useToast();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   // Locked once a receipt exists on the server (its stock update failed): a retry must send the same thing.
@@ -448,6 +491,7 @@ function ReceiveForm({ order, catalog, onClose, onDone }: { order: OrderDetails;
         { location, reference: form.get("reference"), lines },
         { "Idempotency-Key": idempotencyKey }
       );
+      toast.success("Goods received and added to inventory.");
       onDone();
     } catch (e) {
       const err = e as ApiError;
@@ -460,6 +504,7 @@ function ReceiveForm({ order, catalog, onClose, onDone }: { order: OrderDetails;
   return (
     <Modal title="Receive goods" onClose={onClose}>
       <form onSubmit={submit} className="form">
+        <p className="op-note"><Icon name="info" size={16} /><span>Received quantities are added to inventory at the chosen location.</span></p>
         <div className="two">
           <label>
             Location

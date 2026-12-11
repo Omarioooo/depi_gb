@@ -1,11 +1,13 @@
 import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
+import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider, RequireAuth } from "./auth";
 import { Layout } from "./components/Layout";
+import { FeedbackProvider } from "./components/ui";
 import { Alerts } from "./pages/Alerts";
 import { Dashboard } from "./pages/Dashboard";
 import { Inventory } from "./pages/Inventory";
@@ -20,6 +22,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <AuthProvider>
       <BrowserRouter>
+        <FeedbackProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route
@@ -38,6 +41,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="reports" element={<Reports />} />
           </Route>
         </Routes>
+        </FeedbackProvider>
       </BrowserRouter>
     </AuthProvider>
   </StrictMode>

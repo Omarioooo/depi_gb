@@ -1,5 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, query, useApi, when, type ApiError } from "../api";
+import { Icon, type IconName } from "../components/Icon";
+import { FormError } from "../components/Modal";
+import { PageHeader, StatCard, useToast } from "../components/ui";
 
 type Summary = {
   generatedAt: string;
@@ -14,7 +17,8 @@ type Summary = {
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString("en-CA");
 
 /** One report card: its filters plus a Download CSV button that shows its own error. */
-function ReportCard({ title, text, path, children }: { title: string; text: string; path: (form: FormData) => string; children?: ReactNode }) {
+function ReportCard({ title, text, icon, path, children }: { title: string; text: string; icon: IconName; path: (form: FormData) => string; children?: ReactNode }) {
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -24,6 +28,7 @@ function ReportCard({ title, text, path, children }: { title: string; text: stri
     setError(undefined);
     try {
       await api.download(path(new FormData(e.currentTarget)));
+      toast.success(`${title} downloaded.`);
     } catch (err) {
       setError((err as ApiError).message);
     } finally {
@@ -33,14 +38,19 @@ function ReportCard({ title, text, path, children }: { title: string; text: stri
 
   return (
     <form className="panel form" onSubmit={submit}>
-      <div>
-        <h2>{title}</h2>
-        <p className="muted">{text}</p>
+      <div className="report-head">
+        <span className="stat-icon"><Icon name={icon} size={18} /></span>
+        <div>
+          <h2>{title}</h2>
+          <p className="muted">{text}</p>
+        </div>
       </div>
       {children}
-      {error && <p className="form-error" role="alert">{error}</p>}
+      <FormError message={error} />
       <div>
-        <button className="primary" disabled={busy}>{busy ? "Preparing…" : "Download CSV"}</button>
+        <button className="primary" disabled={busy}>
+          <Icon name="download" size={16} /> {busy ? "Preparing…" : "Download CSV"}
+        </button>
       </div>
     </form>
   );
@@ -57,31 +67,24 @@ export function Reports() {
 
   return (
     <>
-      <h1>Reports</h1>
+      <PageHeader title="Reports" description={s ? `Summary generated ${when(s.generatedAt)}` : "Current inventory position and CSV exports."} />
       {summary.error && (
         <p className="banner error" role="alert">
-          The inventory summary could not be loaded: {summary.error.message}
+          The inventory summary could not be loaded. <button className="sm" onClick={summary.reload}>Try again</button>
         </p>
       )}
       <section className="stats">
-        {[
-          ["Active products", s?.activeProducts],
-          ["Stock locations", s?.stockLocations],
-          ["Units in stock", s?.totalQuantity],
-          ["Below threshold", s?.belowThreshold, "warn"],
-          ["Out of stock", s?.outOfStock, "bad"],
-        ].map(([label, n, tone]) => (
-          <div key={label} className={`stat ${n ? tone ?? "" : ""}`}>
-            <span>{label}</span>
-            <strong>{n ?? "—"}</strong>
-          </div>
-        ))}
+        <StatCard label="Active products" value={s?.activeProducts} icon="box" />
+        <StatCard label="Stock locations" value={s?.stockLocations} icon="pin" tone="info" />
+        <StatCard label="Units in stock" value={s?.totalQuantity} icon="warehouse" tone="info" />
+        <StatCard label="Below threshold" value={s?.belowThreshold} icon="alert" tone={s?.belowThreshold ? "warn" : "ok"} />
+        <StatCard label="Out of stock" value={s?.outOfStock} icon="alert" tone={s?.outOfStock ? "bad" : "ok"} />
       </section>
-      {s && <p className="muted">Summary generated {when(s.generatedAt)}</p>}
 
+      <h2 style={{ margin: "8px 0 12px" }}>Export data</h2>
       <section className="cards">
         <ReportCard
-          title="Inventory report"
+          title="Inventory report" icon="warehouse"
           text="Stock by product, category, location and status"
           path={(f) => "/api/reports/inventory" + query({ format: "csv", category: value(f, "category"), location: value(f, "location"), stockStatus: value(f, "stockStatus") })}
         >
@@ -98,7 +101,7 @@ export function Reports() {
         </ReportCard>
 
         <ReportCard
-          title="Stock movements"
+          title="Stock movements" icon="swap"
           text="Every movement in a date range"
           path={(f) => "/api/reports/movements" + query({ format: "csv", from: startOf(value(f, "from")), to: endOf(value(f, "to")) })}
         >
@@ -115,7 +118,7 @@ export function Reports() {
         </ReportCard>
 
         <ReportCard
-          title="Low stock"
+          title="Low stock" icon="alert"
           text="Locations below their threshold or empty, with current quantities"
           path={() => "/api/reports/low-stock?format=csv"}
         />

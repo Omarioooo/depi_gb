@@ -3,7 +3,9 @@ import { useSearchParams } from "react-router-dom";
 import { api, query, useApi, type ApiError, type Page, type Supplier } from "../api";
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
+import { Icon } from "../components/Icon";
 import { FormError, Modal } from "../components/Modal";
+import { Badge, PageHeader, SearchInput, useConfirm, useToast } from "../components/ui";
 import { ProductSelect, useProducts } from "./Inventory";
 
 export function Suppliers() {
@@ -11,7 +13,8 @@ export function Suppliers() {
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Supplier | "new" | null>(null);
   const [linking, setLinking] = useState<Supplier | null>(null);
-  const [notice, setNotice] = useState<string>();
+  const toast = useToast();
+  const confirm = useConfirm();
   const get = (key: string) => params.get(key) ?? "";
   const page = Number(params.get("page") ?? 1);
 
@@ -38,31 +41,51 @@ export function Suppliers() {
   }
 
   async function deactivate(supplier: Supplier) {
-    if (!confirm(`Deactivate ${supplier.name}? Existing purchase orders keep referring to it.`)) return;
+    const ok = await confirm({
+      title: "Deactivate supplier?",
+      message: `${supplier.name} can no longer be chosen for new purchase orders. Existing orders keep referring to it.`,
+      confirmLabel: "Deactivate",
+    });
+    if (!ok) return;
     try {
       await api.del(`/api/suppliers/${supplier.id}`);
-      setNotice(`${supplier.name} was deactivated.`);
+      toast.success(`${supplier.name} was deactivated.`);
       list.reload();
     } catch (e) {
-      setNotice((e as ApiError).message);
+      toast.error((e as ApiError).message);
     }
   }
 
   const columns: Column<Supplier>[] = [
-    { header: "Name", cell: (s) => s.name },
-    { header: "Contact", cell: (s) => s.contactName ?? <span className="muted">—</span> },
+    { header: "Supplier", cell: (s) => (
+        <>
+          <strong>{s.name}</strong>
+          {s.address && <span className="sub">{s.address.split("\n")[0]}</span>}
+        </>
+      ) },
+    { header: "Contact", cell: (s) => (
+        <>
+          {s.contactName ?? <span className="muted">—</span>}
+          {s.phone && <span className="sub">{s.phone}</span>}
+        </>
+      ) },
     { header: "Email", cell: (s) => (s.email ? <a href={`mailto:${s.email}`}>{s.email}</a> : <span className="muted">—</span>) },
-    { header: "Phone", cell: (s) => s.phone ?? <span className="muted">—</span> },
-    { header: "Status", cell: (s) => <span className={`tag ${s.isActive ? "ok" : "off"}`}>{s.isActive ? "Active" : "Inactive"}</span> },
+    { header: "Status", cell: (s) => <Badge tone={s.isActive ? "ok" : "off"}>{s.isActive ? "Active" : "Inactive"}</Badge> },
     {
       header: "",
       align: "right",
       cell: (s) => (
         <span className="row-actions">
-          <button onClick={() => setLinking(s)}>Products</button>
-          {user?.isManager && <button onClick={() => setEditing(s)}>Edit</button>}
+          <button className="sm" onClick={() => setLinking(s)}>
+            <Icon name="link" size={14} /> Products
+          </button>
+          {user?.isManager && (
+            <button className="sm" onClick={() => setEditing(s)}>
+              <Icon name="edit" size={14} /> Edit
+            </button>
+          )}
           {user?.isManager && s.isActive && (
-            <button className="danger" onClick={() => deactivate(s)}>
+            <button className="sm danger" onClick={() => deactivate(s)}>
               Deactivate
             </button>
           )}
@@ -73,29 +96,27 @@ export function Suppliers() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Suppliers</h1>
+      <PageHeader title="Suppliers" description="Who you buy from, and which products each one supplies.">
         {user?.isManager && (
           <button className="primary" onClick={() => setEditing("new")}>
-            New supplier
+            <Icon name="plus" size={16} /> New supplier
           </button>
         )}
-      </div>
-
-      {notice && (
-        <p className="banner" role="status">
-          {notice}
-        </p>
-      )}
+      </PageHeader>
 
       <form className="filters" onSubmit={search} key={params.toString()}>
-        <input name="search" placeholder="Name, contact or email" defaultValue={get("search")} aria-label="Search suppliers" style={{ width: 220 }} />
+        <SearchInput name="search" placeholder="Name, contact or email" defaultValue={get("search")} label="Search suppliers" />
         <select name="status" defaultValue={get("status")} aria-label="Status">
           <option value="">Any status</option>
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
-        <button type="submit">Search</button>
+        <button type="submit" className="primary">Apply</button>
+        {params.size > 0 && (
+          <button type="button" className="ghost" onClick={() => setParams({})}>
+            Clear
+          </button>
+        )}
       </form>
 
       <DataTable
@@ -105,7 +126,8 @@ export function Suppliers() {
         loading={list.loading}
         error={list.error}
         onRetry={list.reload}
-        empty="No suppliers match these filters."
+        empty={params.size ? "No suppliers match these filters" : "No suppliers yet"}
+        emptyAction={user?.isManager && !params.size ? <button className="primary" onClick={() => setEditing("new")}>Add the first supplier</button> : undefined}
         page={list.data && { ...list.data, onPage: goTo }}
       />
 
@@ -115,7 +137,7 @@ export function Suppliers() {
           onClose={() => setEditing(null)}
           onSaved={(s) => {
             setEditing(null);
-            setNotice(`${s.name} was saved.`);
+            toast.success(`${s.name} was saved.`);
             list.reload();
           }}
         />
@@ -207,12 +229,15 @@ function SupplierProducts({ supplier, canEdit, onClose }: { supplier: Supplier; 
   }
 
   return (
-    <Modal title={`Products from ${supplier.name}`} onClose={onClose}>
+    <Modal title={`Products from ${supplier.name}`} onClose={onClose} wide>
+      <p className="muted" style={{ marginBottom: 12 }}>
+        {links.data ? `${links.data.length} product${links.data.length === 1 ? "" : "s"} linked.` : "Loading linked products…"} Linked products can be ordered from this supplier.
+      </p>
       <DataTable
         columns={[
           { header: "Product", cell: (id: string) => catalog.name(id) },
           ...(canEdit
-            ? [{ header: "", align: "right" as const, cell: (id: string) => <button className="danger" disabled={busy} onClick={() => change("del", id)}>Remove</button> }]
+            ? [{ header: "", align: "right" as const, cell: (id: string) => <button className="sm danger" disabled={busy} onClick={() => change("del", id)}>Remove</button> }]
             : []),
         ]}
         rows={links.data}
@@ -220,13 +245,13 @@ function SupplierProducts({ supplier, canEdit, onClose }: { supplier: Supplier; 
         loading={links.loading}
         error={links.error}
         onRetry={links.reload}
-        empty="No products linked yet."
+        empty="No products linked yet"
       />
       {canEdit && supplier.isActive && (
-        <form className="filters" onSubmit={add} style={{ marginTop: 12 }}>
+        <form className="filters" onSubmit={add} style={{ marginTop: 16 }}>
           <ProductSelect products={catalog.products.filter((p) => !links.data?.includes(p.id))} required />
           <button type="submit" className="primary" disabled={busy}>
-            Add product
+            <Icon name="plus" size={16} /> Add product
           </button>
         </form>
       )}

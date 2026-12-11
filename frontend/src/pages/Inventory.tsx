@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, query, useApi, when, type ApiError, type Page, type Product, type StockItem, type StockMovement, type StorageLocation } from "../api";
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
+import { Icon, type IconName } from "../components/Icon";
 import { FormError, Modal } from "../components/Modal";
+import { Badge, PageHeader, useToast, type Tone } from "../components/ui";
 
 type Operation = "stock-in" | "stock-out" | "adjustment" | "transfer";
 const OPERATIONS: Record<Operation, string> = {
@@ -12,6 +14,21 @@ const OPERATIONS: Record<Operation, string> = {
   adjustment: "Adjust",
   transfer: "Transfer",
 };
+const OPERATION_META: Record<Operation, { icon: IconName; help: string }> = {
+  "stock-in": { icon: "arrowIn", help: "Add stock to a location. A new location also gets a low-stock threshold." },
+  "stock-out": { icon: "arrowOut", help: "Remove stock that left the warehouse. Only locations holding this product are listed." },
+  adjustment: { icon: "sliders", help: "Correct a count after a stock-take. Enter a negative number to reduce stock; a reason is required." },
+  transfer: { icon: "swap", help: "Move stock between two locations. Total stock does not change." },
+};
+
+/** How each movement type is labelled and coloured everywhere in the app. */
+export const MOVEMENT = {
+  In: { label: "Stock in", tone: "ok", solid: "ok", icon: "arrowIn" },
+  Out: { label: "Stock out", tone: "bad", solid: "bad", icon: "arrowOut" },
+  Adjustment: { label: "Adjustment", tone: "info", solid: "info", icon: "sliders" },
+  TransferOut: { label: "Transfer out", tone: "warn", solid: "warn", icon: "swap" },
+  TransferIn: { label: "Transfer in", tone: "info", solid: "info", icon: "swap" },
+} as const satisfies Record<StockMovement["type"], { label: string; tone: Tone; solid: string; icon: IconName }>;
 
 // shortcut: loads the first 100 active products for the pickers and for showing names; add a
 // searchable product picker once the catalog grows past that.
@@ -52,7 +69,7 @@ export function Inventory() {
   const [params, setParams] = useSearchParams();
   const [operation, setOperation] = useState<Operation | null>(null);
   const [managing, setManaging] = useState(false);
-  const [notice, setNotice] = useState<string>();
+  const toast = useToast();
   const [version, setVersion] = useState(0);
   const catalog = useProducts();
   const tab = params.get("tab") === "history" ? "history" : "stock";
@@ -63,25 +80,20 @@ export function Inventory() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Inventory</h1>
+      <PageHeader title="Inventory" description="Stock levels by location and every movement behind them.">
         {user?.canOperate && (
-          <div className="row-actions">
-            {user.isManager && <button onClick={() => setManaging(true)}>Locations</button>}
-            {(Object.keys(OPERATIONS) as Operation[]).map((op) => (
-              <button key={op} className={op === "stock-in" ? "primary" : ""} onClick={() => setOperation(op)}>
-                {OPERATIONS[op]}
+          <>
+            {user.isManager && (
+              <button onClick={() => setManaging(true)}>
+                <Icon name="pin" size={16} /> Locations
               </button>
-            ))}
-          </div>
+            )}
+            <button className="primary" onClick={() => setOperation("stock-in")}>
+              <Icon name="plus" size={16} /> Record stock movement
+            </button>
+          </>
         )}
-      </div>
-
-      {notice && (
-        <p className="banner" role="status">
-          {notice}
-        </p>
-      )}
+      </PageHeader>
 
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "stock"} onClick={() => setTab("stock")}>
@@ -104,7 +116,7 @@ export function Inventory() {
           onClose={() => setOperation(null)}
           onDone={(message) => {
             setOperation(null);
-            setNotice(message);
+            toast.success(message);
             setVersion((v) => v + 1);
           }}
         />
@@ -146,9 +158,21 @@ function useFilters() {
 }
 
 function stockStatus(item: StockItem) {
-  if (item.quantity === 0) return <span className="tag bad">Out of stock</span>;
-  if (item.quantity < item.threshold) return <span className="tag warn">Below threshold</span>;
-  return <span className="tag ok">In stock</span>;
+  if (item.quantity === 0) return <Badge tone="bad">Out of stock</Badge>;
+  if (item.quantity < item.threshold) return <Badge tone="warn">Below threshold</Badge>;
+  return <Badge tone="ok">In stock</Badge>;
+}
+
+/** Quantity with a small bar showing how it compares with twice the threshold. */
+function Level({ item }: { item: StockItem }) {
+  const tone = item.quantity === 0 ? "bad" : item.quantity < item.threshold ? "warn" : "ok";
+  const pct = Math.min(100, (item.quantity / Math.max(1, item.threshold * 2)) * 100);
+  return (
+    <span className="level">
+      <span className="bar-track"><span className={`bar-fill fill-${tone}`} style={{ width: `${pct}%` }} /></span>
+      <b>{item.quantity.toLocaleString()}</b>
+    </span>
+  );
 }
 
 function StockList({ catalog }: { catalog: Catalog }) {
@@ -159,10 +183,10 @@ function StockList({ catalog }: { catalog: Catalog }) {
   );
 
   const columns: Column<StockItem>[] = [
-    { header: "Product", cell: (s) => catalog.name(s.productId) },
+    { header: "Product", cell: (s) => <strong>{catalog.name(s.productId)}</strong> },
     { header: "Location", cell: (s) => <span className="bin">{s.location}</span> },
-    { header: "Quantity", cell: (s) => s.quantity, align: "right" },
-    { header: "Threshold", cell: (s) => s.threshold, align: "right" },
+    { header: "On hand", cell: (s) => <Level item={s} />, align: "right" },
+    { header: "Reorder at", cell: (s) => s.threshold, align: "right" },
     { header: "Status", cell: stockStatus },
     { header: "Updated", cell: (s) => when(s.updatedAt) },
   ];
@@ -178,7 +202,7 @@ function StockList({ catalog }: { catalog: Catalog }) {
           <option value="below-threshold">Below threshold</option>
           <option value="out-of-stock">Out of stock</option>
         </select>
-        <button type="submit">Filter</button>
+        <button type="submit"><Icon name="search" size={15} /> Filter</button>
       </form>
       <DataTable
         columns={columns}
@@ -187,7 +211,7 @@ function StockList({ catalog }: { catalog: Catalog }) {
         loading={list.loading}
         error={list.error}
         onRetry={list.reload}
-        empty="No stock matches these filters."
+        empty="No stock matches these filters"
         page={list.data && { ...list.data, onPage: f.goTo }}
       />
     </>
@@ -208,8 +232,8 @@ function History({ catalog }: { catalog: Catalog }) {
     { header: "When", cell: (m) => when(m.occurredAt) },
     { header: "Product", cell: (m) => catalog.name(m.productId) },
     { header: "Location", cell: (m) => <span className="bin">{m.location}</span> },
-    { header: "Type", cell: (m) => m.type },
-    { header: "Change", cell: (m) => (m.quantity > 0 ? `+${m.quantity}` : m.quantity), align: "right" },
+    { header: "Type", cell: (m) => <Badge tone={MOVEMENT[m.type].tone}>{MOVEMENT[m.type].label}</Badge> },
+    { header: "Change", cell: (m) => <span className={`delta ${m.quantity >= 0 ? "pos" : "neg"}`}>{m.quantity > 0 ? `+${m.quantity}` : m.quantity}</span>, align: "right" },
     { header: "After", cell: (m) => m.quantityAfter, align: "right" },
     { header: "Reason / reference", cell: (m) => [m.reason, m.reference].filter(Boolean).join(" · ") || "—" },
     { header: "By", cell: (m) => m.performedBy ?? "—" },
@@ -222,8 +246,8 @@ function History({ catalog }: { catalog: Catalog }) {
         <LocationSelect name="location" value={f.get("location")} anyLabel="Any location" />
         <select name="type" defaultValue={f.get("type")} aria-label="Movement type">
           <option value="">Any type</option>
-          {["In", "Out", "Adjustment", "TransferOut", "TransferIn"].map((t) => (
-            <option key={t}>{t}</option>
+          {(Object.keys(MOVEMENT) as (keyof typeof MOVEMENT)[]).map((t) => (
+            <option key={t} value={t}>{MOVEMENT[t].label}</option>
           ))}
         </select>
         <label className="inline">
@@ -232,7 +256,7 @@ function History({ catalog }: { catalog: Catalog }) {
         <label className="inline">
           To <input type="date" name="to" defaultValue={f.get("to")} />
         </label>
-        <button type="submit">Filter</button>
+        <button type="submit"><Icon name="search" size={15} /> Filter</button>
       </form>
       <DataTable
         columns={columns}
@@ -241,7 +265,7 @@ function History({ catalog }: { catalog: Catalog }) {
         loading={list.loading}
         error={list.error}
         onRetry={list.reload}
-        empty="No movements match these filters."
+        empty="No movements match these filters"
         page={list.data && { ...list.data, onPage: f.goTo }}
       />
     </>
@@ -254,7 +278,7 @@ export function newKey() {
 }
 
 function OperationForm({
-  operation,
+  operation: initial,
   products,
   onClose,
   onDone,
@@ -264,7 +288,9 @@ function OperationForm({
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
-  const [idempotencyKey] = useState(newKey);
+  const [operation, setOperation] = useState(initial);
+  // A new key per operation type; a retry of the same form resends the same key.
+  const idempotencyKey = useMemo(newKey, [operation]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [productId, setProductId] = useState("");
@@ -297,8 +323,18 @@ function OperationForm({
   }
 
   return (
-    <Modal title={OPERATIONS[operation]} onClose={onClose}>
-      <form onSubmit={submit} className="form">
+    <Modal title="Record stock movement" onClose={onClose}>
+      <form onSubmit={submit} className="form" key={operation}>
+        <div className="ops" role="group" aria-label="Operation">
+          {(Object.keys(OPERATIONS) as Operation[]).map((op) => (
+            <button key={op} type="button" aria-pressed={op === operation} onClick={() => { setOperation(op); setFrom(""); setError(undefined); }}>
+              <Icon name={OPERATION_META[op].icon} />
+              {OPERATIONS[op]}
+            </button>
+          ))}
+        </div>
+        <p className="op-note"><Icon name="info" size={16} /><span>{OPERATION_META[operation].help}</span></p>
+
         <label>
           Product
           <ProductSelect products={products} required value={productId} onChange={(id) => { setProductId(id); setFrom(""); }} />
@@ -399,7 +435,14 @@ function LocationsDialog({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       </form>
-      <p className="muted">{data?.length ? data.map((l) => l.code).join(" · ") : "No locations yet."}</p>
+      <section>
+        <h2>Existing locations{data ? ` (${data.length})` : ""}</h2>
+        {data?.length ? (
+          <div className="chips">{data.map((l) => <span key={l.id} className="bin">{l.code}</span>)}</div>
+        ) : (
+          <p className="muted">No locations yet. Add one above to start receiving stock.</p>
+        )}
+      </section>
     </Modal>
   );
 }

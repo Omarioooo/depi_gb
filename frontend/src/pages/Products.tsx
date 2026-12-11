@@ -3,7 +3,9 @@ import { useSearchParams } from "react-router-dom";
 import { api, query, useApi, when, type ApiError, type Page, type Product } from "../api";
 import { useUser } from "../auth";
 import { DataTable, type Column } from "../components/DataTable";
+import { Icon } from "../components/Icon";
 import { FormError, Modal } from "../components/Modal";
+import { Badge, PageHeader, SearchInput, useConfirm, useToast } from "../components/ui";
 
 const SORTS = { name: "Name", sku: "SKU", category: "Category", updatedAt: "Last updated" };
 
@@ -11,7 +13,8 @@ export function Products() {
   const user = useUser();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Product | "new" | null>(null);
-  const [notice, setNotice] = useState<string>();
+  const toast = useToast();
+  const confirm = useConfirm();
   const get = (key: string) => params.get(key) ?? "";
   const page = Number(params.get("page") ?? 1);
 
@@ -43,22 +46,31 @@ export function Products() {
   }
 
   async function deactivate(product: Product) {
-    if (!confirm(`Deactivate ${product.sku} – ${product.name}? Its stock history is kept.`)) return;
+    const ok = await confirm({
+      title: "Deactivate product?",
+      message: `${product.sku} – ${product.name} will no longer be offered for new stock or orders. Its stock history is kept.`,
+      confirmLabel: "Deactivate",
+    });
+    if (!ok) return;
     try {
       await api.del(`/api/products/${product.id}`);
-      setNotice(`${product.sku} was deactivated.`);
+      toast.success(`${product.sku} was deactivated.`);
       list.reload();
     } catch (e) {
-      setNotice((e as ApiError).message);
+      toast.error((e as ApiError).message);
     }
   }
 
   const columns: Column<Product>[] = [
-    { header: "SKU", cell: (p) => <code>{p.sku}</code> },
-    { header: "Name", cell: (p) => p.name },
+    { header: "Product", className: "wrap", cell: (p) => (
+        <>
+          <strong>{p.name}</strong>
+          <span className="sub"><code>{p.sku}</code>{p.description ? ` · ${p.description.slice(0, 60)}${p.description.length > 60 ? "…" : ""}` : ""}</span>
+        </>
+      ) },
     { header: "Category", cell: (p) => p.category },
     { header: "Unit", cell: (p) => p.unitOfMeasure },
-    { header: "Status", cell: (p) => <span className={`tag ${p.isActive ? "ok" : "off"}`}>{p.isActive ? "Active" : "Inactive"}</span> },
+    { header: "Status", cell: (p) => <Badge tone={p.isActive ? "ok" : "off"}>{p.isActive ? "Active" : "Inactive"}</Badge> },
     { header: "Updated", cell: (p) => <span title={p.updatedBy ?? undefined}>{when(p.updatedAt)}</span> },
   ];
   if (user?.isManager)
@@ -67,9 +79,11 @@ export function Products() {
       align: "right",
       cell: (p) => (
         <span className="row-actions">
-          <button onClick={() => setEditing(p)}>Edit</button>
+          <button className="sm" onClick={() => setEditing(p)}>
+            <Icon name="edit" size={14} /> Edit
+          </button>
           {p.isActive && (
-            <button className="danger" onClick={() => deactivate(p)}>
+            <button className="sm danger" onClick={() => deactivate(p)}>
               Deactivate
             </button>
           )}
@@ -79,24 +93,17 @@ export function Products() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Products</h1>
+      <PageHeader title="Products" description="The catalog of items you stock, buy and sell.">
         {user?.isManager && (
           <button className="primary" onClick={() => setEditing("new")}>
-            New product
+            <Icon name="plus" size={16} /> New product
           </button>
         )}
-      </div>
-
-      {notice && (
-        <p className="banner" role="status">
-          {notice}
-        </p>
-      )}
+      </PageHeader>
 
       <form className="filters" onSubmit={search} key={params.toString()}>
+        <SearchInput name="name" placeholder="Search by name" defaultValue={get("name")} label="Name" />
         <input name="sku" placeholder="SKU" defaultValue={get("sku")} aria-label="SKU" />
-        <input name="name" placeholder="Name" defaultValue={get("name")} aria-label="Name" />
         <input name="category" placeholder="Category" defaultValue={get("category")} aria-label="Category" />
         <select name="status" defaultValue={get("status")} aria-label="Status">
           <option value="">Any status</option>
@@ -114,7 +121,12 @@ export function Products() {
           <option value="">Ascending</option>
           <option value="true">Descending</option>
         </select>
-        <button type="submit">Search</button>
+        <button type="submit" className="primary">Apply</button>
+        {params.size > 0 && (
+          <button type="button" className="ghost" onClick={() => setParams({})}>
+            Clear
+          </button>
+        )}
       </form>
 
       <DataTable
@@ -124,7 +136,8 @@ export function Products() {
         loading={list.loading}
         error={list.error}
         onRetry={list.reload}
-        empty="No products match these filters."
+        empty={params.size ? "No products match these filters" : "No products yet"}
+        emptyAction={user?.isManager && !params.size ? <button className="primary" onClick={() => setEditing("new")}>Add the first product</button> : undefined}
         page={list.data && { ...list.data, onPage: goTo }}
       />
 
@@ -134,7 +147,7 @@ export function Products() {
           onClose={() => setEditing(null)}
           onSaved={(p) => {
             setEditing(null);
-            setNotice(`${p.sku} was saved.`);
+            toast.success(`${p.sku} was saved.`);
             list.reload();
           }}
         />
@@ -169,7 +182,8 @@ function ProductForm({ product, onClose, onSaved }: { product?: Product; onClose
       <form onSubmit={submit} className="form">
         <label>
           SKU
-          <input name="sku" required maxLength={64} defaultValue={product?.sku} />
+          <input name="sku" required maxLength={64} defaultValue={product?.sku} placeholder="e.g. BLT-M8-50" />
+          <span className="form-hint">A unique code printed on labels and orders.</span>
         </label>
         <label>
           Name
@@ -184,8 +198,8 @@ function ProductForm({ product, onClose, onSaved }: { product?: Product; onClose
           <input name="unitOfMeasure" required maxLength={40} placeholder="e.g. pcs, kg, box" defaultValue={product?.unitOfMeasure} />
         </label>
         <label>
-          Description
-          <textarea name="description" maxLength={2000} rows={3} defaultValue={product?.description ?? ""} />
+          Description <small className="muted">(optional)</small>
+          <textarea name="description" maxLength={2000} rows={3} placeholder="Size, material or anything staff should know" defaultValue={product?.description ?? ""} />
         </label>
         <FormError message={error} />
         <div className="form-actions">

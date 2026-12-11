@@ -78,6 +78,10 @@ docker compose up -d --build
 
 The dashboard and API are on `GATEWAY_HOST_PORT` from `.env`.
 
+**CI/CD flow** (Jenkins builds and pushes images, Argo CD deploys):
+
+![CI/CD pipeline](diagrams/cicd-pipeline.png)
+
 **Kubernetes** (see [diagrams/local-cluster.drawio](diagrams/local-cluster.drawio)):
 
 1. Images come from Docker Hub (`mmshalll/depi-gb`, one tag per service such as
